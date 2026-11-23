@@ -57,10 +57,13 @@ SEPARATORS = set(';|&(){}\n')
 
 
 def commands(text, powershell):
-    """(separator before it, words) for each simple command in text, as the shell would split them."""
+    """(operators before it, words) for each simple command in text, as the shell would split them.
+
+    The operators are every one met since the previous simple command, in order: && and ||
+    as two characters, and ;, |, &, a newline, (, ), {, }, a bash backtick or $( as one."""
     escape = '`' if powershell else '\\'
     found, words, word, heredocs = [], [], [], []
-    state = {'sep': ''}
+    state = {'ops': []}
     i, n = 0, len(text)
 
     def end_word():
@@ -68,12 +71,14 @@ def commands(text, powershell):
             words.append(''.join(word))
             word.clear()
 
-    def end_command(sep):
+    def end_command(op):
         end_word()
         if words:
-            found.append((state['sep'], list(words)))
+            found.append((tuple(state['ops']), list(words)))
             words.clear()
-        state['sep'] = sep
+            state['ops'] = []
+        if op:
+            state['ops'].append(op)
 
     while i < n:
         c = text[i]
@@ -117,11 +122,14 @@ def commands(text, powershell):
                     if (line.lstrip('\t') if dash else line) == delimiter:
                         break
             heredocs.clear()
+        elif text.startswith(('&&', '||'), i):
+            end_command(text[i:i + 2])
+            i += 2
         elif c in SEPARATORS or (c == '`' and not powershell):
             end_command(c)
             i += 1
         elif c == '$' and text.startswith('$(', i):
-            end_command('(')
+            end_command('$(')
             i += 2
         elif c in ' \t\r':
             end_word()
@@ -198,8 +206,8 @@ def line_matches(rule, command, parsed):
     names = [name for _, _, (name, _, _) in parsed]
     if 'any_command' in rule and not set(rule['any_command']) & set(names):
         return False
-    if 'any_piped_command' in rule and not any(sep == '|' and name in rule['any_piped_command']
-                                               for sep, _, (name, _, _) in parsed):
+    if 'any_piped_command' in rule and not any(ops[-1:] in (('|',), ('||',)) and name in rule['any_piped_command']
+                                               for ops, _, (name, _, _) in parsed):
         return False
     return '_line' not in rule or bool(rule['_line'].search(command))
 
@@ -234,8 +242,8 @@ def matches(tool, command, table=None, depth=0):
     a command a runner is handed (cmd /c, bash -c, pwsh -Command, Start-Process) is read as well."""
     table = table or TABLE_RULES
     powershell = tool == 'PowerShell'
-    parsed = [(sep, words, name_and_arguments(words, table['prefixes']))
-              for sep, words in commands(command, powershell)]
+    parsed = [(ops, words, name_and_arguments(words, table['prefixes']))
+              for ops, words in commands(command, powershell)]
     found = []
     for _, words, (name, exe, arguments) in parsed:
         for rule in table['rules']:
