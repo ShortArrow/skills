@@ -432,6 +432,18 @@ and so that installing the catalogue does not start asking about every `ssh`.
 `check-ssh-task-registration.sh` stays:
 it refuses a task registered on the ssh line on every machine,
 where this hook may only ask.
+The same table holds the agreed form for ssh and scp,
+which is not ATT&CK's and so carries ids of its own and a fix the reason gives apart from the ATT&CK list:
+what is to run goes into a script,
+scp sends it on a line of its own,
+and ssh runs it on one line.
+`ssh-scp-same-line` is a line with both,
+`ssh-chain` a line with either where something other than a result follows the first command,
+on the same line, on the next line of the same call, or inside the command ssh hands the remote shell.
+What may follow is the rule's `then_only` list in the table (`echo $?`, `Write-Output $LASTEXITCODE` and the like),
+so the list changes without touching the script.
+Every such line is T1021.004 already,
+so these ids change the reason and not whether a call is refused or asked about.
 
 Every script hook command ends in `|| true` and runs in bash.
 A Python hook starts through `hooks/run-python.sh`,
