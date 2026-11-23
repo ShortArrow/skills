@@ -237,9 +237,9 @@ def test_a_host_named_in_the_local_setting_refuses(tmp_path):
     config = tmp_path / 'guard.json'
     config.write_text(json.dumps({'deny_hosts': ['CORP-*']}), encoding='utf-8')
     env = isolated(tmp_path, ATTACK_GUARD_CONFIG=str(config), ATTACK_GUARD_HOSTNAME='corp-ws042')
-    assert run('Bash', f'ssh {H} uptime', env)['permissionDecision'] == 'deny'
+    assert run('Bash', f'nmap {H}', env)['permissionDecision'] == 'deny'
     env['ATTACK_GUARD_HOSTNAME'] = 'home-desktop'
-    assert run('Bash', f'ssh {H} uptime', env)['permissionDecision'] == 'ask'
+    assert run('Bash', f'nmap {H}', env)['permissionDecision'] == 'ask'
 
 
 def test_a_repository_named_in_the_local_setting_refuses(tmp_path):
@@ -250,8 +250,8 @@ def test_a_repository_named_in_the_local_setting_refuses(tmp_path):
     config = tmp_path / 'guard.json'
     config.write_text(json.dumps({'deny_remotes': ['*/corp-org/*']}), encoding='utf-8')
     env = isolated(tmp_path, ATTACK_GUARD_CONFIG=str(config), ATTACK_GUARD_HOSTNAME='home-desktop')
-    assert run('Bash', f'ssh {H} uptime', env, cwd=str(repo))['permissionDecision'] == 'deny'
-    assert run('Bash', f'ssh {H} uptime', env, cwd=str(tmp_path))['permissionDecision'] == 'ask'
+    assert run('Bash', f'nmap {H}', env, cwd=str(repo))['permissionDecision'] == 'deny'
+    assert run('Bash', f'nmap {H}', env, cwd=str(tmp_path))['permissionDecision'] == 'ask'
 
 
 def test_the_environment_setting_overrides_the_file(tmp_path):
@@ -397,3 +397,52 @@ def test_what_may_follow_is_listed_in_the_table_not_the_code():
     with open(SCRIPT, encoding='utf-8') as f:
         source = f.read().lower()
     assert 'write-host' not in source and 'lastexitcode' not in source
+
+
+# A machine whose file refuses still asks about ssh and scp in the agreed form, so the
+# form agreed for it can run once the user allows it; ATTACK_GUARD=deny keeps refusing it.
+
+AGREED = [
+    ('Bash', f'scp run.sh {H}:/tmp/'),
+    ('Bash', f'ssh {H} {S}'),
+    ('Bash', f'ssh {H} {S}; echo $?'),
+    ('PowerShell', f'ssh {H} {P}; Write-Output $LASTEXITCODE'),
+]
+
+STILL_REFUSED = [
+    ('Bash', f'scp run.sh {H}:/tmp/ && ssh {H} {S}'),
+    ('Bash', f'ssh {H} make | tail -5'),
+    ('Bash', f'ssh -L 8080:localhost:80 {H}'),
+    ('Bash', 'cat ~/.ssh/id_ed25519'),
+    ('Bash', f'nmap {H}'),
+]
+
+
+def refusing_file(tmp_path):
+    config = tmp_path / 'guard.json'
+    config.write_text(json.dumps({'deny_hosts': ['*']}), encoding='utf-8')
+    return isolated(tmp_path, ATTACK_GUARD_CONFIG=str(config))
+
+
+@pytest.mark.parametrize('tool,command', AGREED)
+def test_a_refusing_machine_asks_about_the_agreed_form(tmp_path, tool, command):
+    out = run(tool, command, refusing_file(tmp_path))
+    assert out['permissionDecision'] == 'ask' and 'T1021.004' in out['permissionDecisionReason'], command
+
+
+@pytest.mark.parametrize('tool,command', STILL_REFUSED)
+def test_a_refusing_machine_still_refuses_everything_else(tmp_path, tool, command):
+    assert run(tool, command, refusing_file(tmp_path))['permissionDecision'] == 'deny', command
+
+
+@pytest.mark.parametrize('tool,command', AGREED)
+def test_attack_guard_deny_refuses_the_agreed_form_too(tmp_path, tool, command):
+    env = refusing_file(tmp_path)
+    env['ATTACK_GUARD'] = 'deny'
+    assert run(tool, command, env)['permissionDecision'] == 'deny', command
+
+
+def test_which_ids_are_asked_about_on_a_refusing_machine_is_in_the_table():
+    with open(os.path.join(ROOT, 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['ask_where_refused_when_only'] == ['T1021.004']
