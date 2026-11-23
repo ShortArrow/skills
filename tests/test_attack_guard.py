@@ -355,6 +355,9 @@ CHAIN_PASS = [
     ('PowerShell', f'ssh {H} {P}; echo $?'),
     ('PowerShell', f'$out = ssh {H} uptime 2>&1; Write-Output $out'),
     ('PowerShell', f'& "C:\Windows\System32\OpenSSH\ssh.exe" {H} uptime'),
+    ('Bash', f'ssh -i ${{HOME}}/.ssh/key {H} {S}; echo ${{?}}'),
+    ('Bash', f'scp run.sh ${{T}}:/tmp/'),
+    ('PowerShell', f'scp ${{env:TEMP}}/run.ps1 {H}:C:/tmp/'),
 ]
 
 CHAIN_IDS = ('ssh-chain', 'ssh-scp-same-line')
