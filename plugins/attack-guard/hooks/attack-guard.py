@@ -141,6 +141,11 @@ def commands(text, powershell):
         elif c in SEPARATORS or (c == '`' and not powershell):
             end_command(c)
             i += 1
+        elif c == '$' and text.startswith('${', i):
+            close = text.find('}', i + 2)
+            close = n - 1 if close < 0 else close
+            word.append(text[i:close + 1])
+            i = close + 1
         elif c == '$' and text.startswith('$(', i):
             end_command('$(')
             i += 2

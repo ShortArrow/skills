@@ -444,6 +444,8 @@ and ssh runs it on one line.
 on the same line, on the next line of the same call, or inside the command ssh hands the remote shell.
 What may follow is the rule's `then_only` list in the table (`echo $?`, `Write-Output $LASTEXITCODE` and the like),
 so the list changes without touching the script.
+A braced variable such as `${HOME}` or `${env:TEMP}` stays inside its word,
+so it neither splits a command nor hides the ssh after it.
 Every such line is T1021.004 already,
 so these ids change the reason and not whether a call is refused or asked about.
 
