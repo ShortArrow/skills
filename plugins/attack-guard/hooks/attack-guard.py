@@ -51,6 +51,9 @@ Whether a match is refused or asked about is the machine's, never the repository
   {"deny_hosts": [glob...], "deny_remotes": [glob...]}, refuses on a host whose name
   matches, or in a clone with a remote URL that matches (case-insensitive globs);
   anything else asks. ATTACK_GUARD_HOSTNAME replaces the host name (tests).
+  Where the file refuses, a command whose ids are all in the table's
+  ask_where_refused_when_only (ssh or scp in the agreed form) is asked about instead;
+  ATTACK_GUARD=deny refuses it as well.
 
 Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow.
 """
@@ -336,6 +339,14 @@ def mode(cwd):
     return 'ask'
 
 
+def asked_where_refused(found):
+    """Whether every id found is one the table asks about even on a machine whose file refuses;
+    ATTACK_GUARD=deny refuses them all the same."""
+    if os.environ.get('ATTACK_GUARD', '').strip().lower() == 'deny':
+        return False
+    return {t for t, _ in found} <= set(TABLE_RULES.get('ask_where_refused_when_only', []))
+
+
 def reason(found, command, decision):
     seen = []
     for technique, words in found:
@@ -364,6 +375,8 @@ def main():
         return
     decision = 'deny' if ('!deny', '') in found else mode(data.get('cwd') or os.getcwd())
     found = [f for f in found if f[0] != '!deny']
+    if decision == 'deny' and asked_where_refused(found):
+        decision = 'ask'
     verdict = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
                                                  'permissionDecisionReason': reason(found, command, decision)}},
                          ensure_ascii=False)

@@ -36,6 +36,7 @@
     "ssh-scp-same-line": "scp で送るのと ssh で実行するのを 1 行につながない。送るものはスクリプトにまとめて scp だけの 1 行で送り、別の呼び出しで、そのスクリプトを起動する ssh の 1 行だけを実行する。",
     "ssh-chain": "ssh・scp を含む行で後ろにつないでよいのは、結果を見せるもの（echo $?、Write-Output $LASTEXITCODE など）だけ。いくつもの処理が要るなら、スクリプトに書いて scp で送り、ssh ではそのスクリプトを起動する 1 行だけを実行する。"
   },
+  "ask_where_refused_when_only": ["T1021.004"],
   "prefixes": ["sudo", "env", "nice", "nohup", "time", "command", "exec", "if", "elseif", "then", "else", "elif", "while", "until", "do", "!", "."],
   "runners": [
     {"commands": ["cmd"], "script_after": "^/[ck]$", "parse_as": "powershell"},

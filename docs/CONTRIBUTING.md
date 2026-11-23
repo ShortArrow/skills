@@ -448,6 +448,12 @@ A braced variable such as `${HOME}` or `${env:TEMP}` stays inside its word,
 so it neither splits a command nor hides the ssh after it.
 Every such line is T1021.004 already,
 so these ids change the reason and not whether a call is refused or asked about.
+Where the globs in `~/.claude/attack-guard.json` refuse,
+a line whose only id is T1021.004, that is ssh or scp in the agreed form,
+is asked about instead,
+so the form agreed for that machine can run once the user allows it;
+the table's `ask_where_refused_when_only` lists the ids,
+and `ATTACK_GUARD=deny` refuses them as well.
 On a machine that refuses, the reason asks for the reworked form,
 not for the chained line to be typed by hand.
 Each line rule names `any_command` or `line`,
