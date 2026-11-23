@@ -277,6 +277,8 @@ def test_the_table_is_portable(tmp_path):
     patterns = []
     for rule in table['rules']:
         assert rule['technique'] in table['techniques'], rule
+        if rule.get('scope') == 'line':
+            assert 'any_command' in rule or 'line' in rule, ('a reader that skips newer keys would match every line', rule)
         patterns += rule.get('arguments', []) + rule.get('flag_then_value', [])
         patterns += [rule[k] for k in ('first_argument', 'not_first_argument', 'stop_at', 'line') if k in rule]
     for p in patterns:
@@ -383,6 +385,7 @@ def test_the_reason_says_how_to_send_and_run_it_and_does_not_call_it_attack(tmp_
     assert 'スクリプト' in reason and 'scp' in reason and '1 行' in reason
     attack = next(s for s in reason.split('。') if 'MITRE ATT&CK' in s)
     assert not any(i in attack for i in CHAIN_IDS)
+    assert '&& rm run.sh' not in reason, 'the chained line is not what the user should type either'
 
 
 def test_what_may_follow_is_listed_in_the_table_not_the_code():
