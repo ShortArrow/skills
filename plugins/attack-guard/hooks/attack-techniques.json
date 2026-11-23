@@ -116,7 +116,8 @@
     {"technique": "T1070.003", "scope": "line", "any_command": ["remove-item", "ri", "rm", "del", "erase", "clear-content", "clc"],
      "line": "historysavepath|consolehost_history|\\.(bash|zsh)_history"},
     {"technique": "T1046", "scope": "line", "line": "[<>]\\s*/dev/tcp/"},
-    {"technique": "ssh-scp-same-line", "scope": "line", "commands_from_each": [["ssh", "plink"], ["scp", "pscp", "sftp"]]},
+    {"technique": "ssh-scp-same-line", "scope": "line", "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
+     "commands_from_each": [["ssh", "plink"], ["scp", "pscp", "sftp"]]},
     {"technique": "ssh-chain", "scope": "line", "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
      "then_only": ["echo", "printf", "write-output", "write", "write-host", "$?", "$lastexitcode"],
      "remote_command_of": ["ssh", "plink"]}

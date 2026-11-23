@@ -448,6 +448,10 @@ A braced variable such as `${HOME}` or `${env:TEMP}` stays inside its word,
 so it neither splits a command nor hides the ssh after it.
 Every such line is T1021.004 already,
 so these ids change the reason and not whether a call is refused or asked about.
+On a machine that refuses, the reason asks for the reworked form,
+not for the chained line to be typed by hand.
+Each line rule names `any_command` or `line`,
+so a reader that skips the keys version 2 added matches every ssh or scp line rather than every line.
 
 Every script hook command ends in `|| true` and runs in bash.
 A Python hook starts through `hooks/run-python.sh`,

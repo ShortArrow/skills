@@ -1,4 +1,5 @@
-"""PreToolUse on Bash and PowerShell: stop a command shaped like a MITRE ATT&CK technique.
+"""PreToolUse on Bash and PowerShell: stop a command shaped like a MITRE ATT&CK technique,
+or an ssh or scp line outside the agreed form.
 
 An agent's ssh, port probe or key read looks the same to an endpoint detector as an
 intruder's, so these shapes are left to a person at their own terminal. Which shapes, and
@@ -344,6 +345,8 @@ def reason(found, command, decision):
     listed = '、'.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{w}' for t, w in seen if t not in fixes)
     head = f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
     head += ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t]}' for t, _ in seen if t in fixes)
+    if decision == 'deny' and any(t in fixes for t, _ in seen):
+        return head + 'このマシンでは、エージェントからは実行しない。上の形に直したうえで、要るなら、ユーザーに頼んで、ユーザー自身の端末で 1 行ずつ手で打ってもらう。'
     if decision == 'deny':
         return (head + 'このマシンでは、エージェントからは実行しない。要るなら、ユーザーに頼んで、'
                 f'ユーザー自身の端末で手で打ってもらう：{command.strip()}')
