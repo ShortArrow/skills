@@ -41,7 +41,7 @@ schtasks_write="${word_start}schtasks(\\.exe)?[^;&|]* [\"']?/(create|change|dele
 cmdlet_write="${word_start}(register|set|unregister)-scheduledtask([^a-z0-9_.-]|\$)"
 if printf '%s' "$ssh_onward" | grep -Eiq "$schtasks_write|$cmdlet_write"; then
   cat <<'EOF'
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Do not register, change or delete a scheduled task on the ssh command line (schtasks /create, /change, /delete, Register-, Set- or Unregister-ScheduledTask). Quoting collapses through ssh and the remote shell, and the error comes from a shell you are not looking at. Write the registration into a .ps1, send it with scp, and run only that script over ssh: scp register-task.ps1 <host>:C:/tmp/ && ssh <host> pwsh -NoProfile -File C:/tmp/register-task.ps1. Querying, running and ending a task over ssh stay allowed. The rule is hyperv-clean-vm's."}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Do not register, change or delete a scheduled task on the ssh command line (schtasks /create, /change, /delete, Register-, Set- or Unregister-ScheduledTask). Quoting collapses through ssh and the remote shell, and the error comes from a shell you are not looking at. Write the registration into a .ps1, send it with scp in one call, and in a separate call run only that script over ssh: first scp register-task.ps1 <host>:C:/tmp/, then ssh <host> pwsh -NoProfile -File C:/tmp/register-task.ps1. Querying, running and ending a task over ssh stay allowed. The rule is hyperv-clean-vm's."}}
 EOF
 fi
 

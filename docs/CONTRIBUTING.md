@@ -390,6 +390,8 @@ It refuses a command that runs `ssh` in command position and,
 from there on,
 creates, changes or deletes a task with `schtasks` or a `ScheduledTask` cmdlet,
 and lets querying, running and ending a task through.
+Its reason gives the scp and the ssh as two separate calls,
+the form attack-guard's table holds.
 `tests/test_check_ssh_task_registration.py` holds the shapes it refuses and lets through,
 and runs the marketplace's own command for each shell.
 
