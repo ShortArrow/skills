@@ -229,12 +229,12 @@ def test_the_verdict_is_written_as_utf8_whatever_the_console_encoding(tmp_path):
 # Where it is refused and where it is asked about.
 
 def test_ask_mode_asks(tmp_path):
-    out = run('Bash', f'ssh {H} uptime', isolated(tmp_path, ATTACK_GUARD='ask'))
-    assert out['permissionDecision'] == 'ask' and 'T1021.004' in out['permissionDecisionReason']
+    out = run('Bash', f'nmap {H}', isolated(tmp_path, ATTACK_GUARD='ask'))
+    assert out['permissionDecision'] == 'ask' and 'T1046' in out['permissionDecisionReason']
 
 
 def test_a_machine_with_no_setting_asks(tmp_path):
-    assert run('Bash', f'ssh {H} uptime', isolated(tmp_path))['permissionDecision'] == 'ask'
+    assert run('Bash', f'nmap {H}', isolated(tmp_path))['permissionDecision'] == 'ask'
 
 
 def test_a_host_named_in_the_local_setting_refuses(tmp_path):
@@ -262,7 +262,7 @@ def test_the_environment_setting_overrides_the_file(tmp_path):
     config = tmp_path / 'guard.json'
     config.write_text(json.dumps({'deny_hosts': ['*']}), encoding='utf-8')
     env = isolated(tmp_path, ATTACK_GUARD_CONFIG=str(config), ATTACK_GUARD='ask')
-    assert run('Bash', f'ssh {H} uptime', env)['permissionDecision'] == 'ask'
+    assert run('Bash', f'nmap {H}', env)['permissionDecision'] == 'ask'
 
 
 def test_the_canary_is_always_refused_and_says_so(tmp_path):
@@ -332,8 +332,8 @@ CHAIN_MATCH = [
     ('PowerShell', f'scp run.ps1 {H}:C:/tmp/; ssh {H} {P}', 'ssh-scp-same-line'),
     ('Bash', f'scp run.sh {H}:/tmp/\nssh {H} {S}', 'ssh-scp-same-line'),
     ('Bash', f'ssh {H} uptime && ssh {H} df', 'ssh-chain'),
-    ('Bash', f'ssh {H} make | tail -5', 'ssh-chain'),
-    ('Bash', f'ssh {H} make 2>&1 | tail -5', 'ssh-chain'),
+    ('Bash', f'ssh {H} make | sort', 'ssh-chain'),
+    ('Bash', f'ssh {H} make 2>&1 | sort', 'ssh-chain'),
     ('Bash', f'cd build && scp out.tar {H}:/tmp/', 'ssh-chain'),
     ('Bash', f'ssh {H} {S}; echo $?; ls', 'ssh-chain'),
     ('Bash', f'ssh {H} {S}\nrm run.sh', 'ssh-chain'),
@@ -385,7 +385,7 @@ def test_an_ssh_or_scp_line_in_the_agreed_form_is_only_t1021(tmp_path, tool, com
 @pytest.mark.parametrize('setting', ['deny', 'ask'])
 def test_the_reason_says_how_to_send_and_run_it_and_does_not_call_it_attack(tmp_path, setting):
     out = run('Bash', f'scp run.sh {H}:/tmp/ && ssh {H} {S} && rm run.sh', isolated(tmp_path, ATTACK_GUARD=setting))
-    assert out['permissionDecision'] == setting
+    assert out['permissionDecision'] == 'deny', 'handed back to the agent with the fix, on every machine'
     reason = out['permissionDecisionReason']
     assert 'スクリプト' in reason and 'scp' in reason and '1 行' in reason
     attack = next(s for s in reason.split('。') if 'MITRE ATT&CK' in s)
@@ -404,8 +404,8 @@ def test_what_may_follow_is_listed_in_the_table_not_the_code():
     assert 'write-host' not in source and 'lastexitcode' not in source
 
 
-# A machine whose file refuses still asks about ssh and scp in the agreed form, so the
-# form agreed for it can run once the user allows it; ATTACK_GUARD=deny keeps refusing it.
+# ssh and scp in the agreed form pass even where the file refuses, so the form agreed for
+# that machine runs; ATTACK_GUARD=deny keeps refusing it.
 
 AGREED = [
     ('Bash', f'scp run.sh {H}:/tmp/'),
@@ -416,7 +416,7 @@ AGREED = [
 
 STILL_REFUSED = [
     ('Bash', f'scp run.sh {H}:/tmp/ && ssh {H} {S}'),
-    ('Bash', f'ssh {H} make | tail -5'),
+    ('Bash', f'ssh {H} make | sort'),
     ('Bash', f'ssh -L 8080:localhost:80 {H}'),
     ('Bash', 'cat ~/.ssh/id_ed25519'),
     ('Bash', f'nmap {H}'),
@@ -430,9 +430,8 @@ def refusing_file(tmp_path):
 
 
 @pytest.mark.parametrize('tool,command', AGREED)
-def test_a_refusing_machine_asks_about_the_agreed_form(tmp_path, tool, command):
-    out = run(tool, command, refusing_file(tmp_path))
-    assert out['permissionDecision'] == 'ask' and 'T1021.004' in out['permissionDecisionReason'], command
+def test_a_refusing_machine_lets_the_agreed_form_through(tmp_path, tool, command):
+    assert run(tool, command, refusing_file(tmp_path)) is None, command
 
 
 @pytest.mark.parametrize('tool,command', STILL_REFUSED)
@@ -447,10 +446,10 @@ def test_attack_guard_deny_refuses_the_agreed_form_too(tmp_path, tool, command):
     assert run(tool, command, env)['permissionDecision'] == 'deny', command
 
 
-def test_which_ids_are_asked_about_on_a_refusing_machine_is_in_the_table():
+def test_which_ids_pass_on_their_own_is_in_the_table():
     with open(os.path.join(ROOT, 'plugins', 'attack-guard', 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
         table = json.load(f)
-    assert table['ask_where_refused_when_only'] == ['T1021.004']
+    assert table['pass_when_only'] == ['T1021.004']
 
 
 # A throwaway script or key in a Claude Code folder (the scratchpad under %TEMP%\claude,
@@ -563,11 +562,10 @@ def test_the_reason_names_the_path_and_how_to_rewrite_the_line(tmp_path):
     assert reason.endswith('このマシンの設定にかかわらず、エージェントからは実行しない。上のとおり書き直してから、もう一度実行する。')
 
 
-def test_the_rewritten_line_is_only_asked_about(tmp_path):
-    """Following the reason, the same line with a folder not named for claude is the ATT&CK ask alone."""
+def test_the_rewritten_line_passes(tmp_path):
+    """Following the reason, the same line with a folder not named for claude is a lone ssh, which passes."""
     rewritten = REMOTE_CLAUDE_LINE.replace(r'D:\claude-rec-217', r'D:\rec-217')
-    out = run('Bash', rewritten, isolated(tmp_path, ATTACK_GUARD='ask'))
-    assert out['permissionDecision'] == 'ask' and 'claude-path' not in out['permissionDecisionReason']
+    assert run('Bash', rewritten, isolated(tmp_path, ATTACK_GUARD='ask')) is None
 
 
 @pytest.mark.parametrize('tool,command', CLAUDE_PATH_PASS)
@@ -588,3 +586,27 @@ def test_a_refusing_machine_refuses_a_key_from_a_claude_folder(tmp_path):
     """The agreed ssh form is asked about there, but not with a key or script from a Claude Code folder."""
     out = run('Bash', f'ssh -i ~/.claude/keys/id {H} {S}', refusing_file(tmp_path))
     assert out['permissionDecision'] == 'deny'
+
+
+# ssh and scp on their own are not asked about: a lone ssh or scp, or one followed only by a
+# command that shows a result, passes. Every other id still decides first (a claude path, a
+# tunnel, a key read), and anything else chained after them is refused with the fix.
+
+def test_a_lone_ssh_passes(tmp_path):
+    assert run('Bash', f'ssh {H} uptime', isolated(tmp_path, ATTACK_GUARD='ask')) is None
+
+
+def test_ssh_followed_by_grep_passes(tmp_path):
+    assert run('Bash', f'ssh {H} uptime | grep load', isolated(tmp_path, ATTACK_GUARD='ask')) is None
+
+
+def test_ssh_followed_by_rm_is_refused_with_the_fix(tmp_path):
+    out = run('Bash', f'ssh {H} uptime && rm run.sh', isolated(tmp_path, ATTACK_GUARD='ask'))
+    assert out['permissionDecision'] == 'deny' and 'ssh-chain' in out['permissionDecisionReason']
+    assert 'スクリプト' in out['permissionDecisionReason']
+
+
+@pytest.mark.parametrize('setting', ['ask', 'deny'])
+def test_an_ssh_tunnel_is_decided_by_the_machine_as_before(tmp_path, setting):
+    out = run('Bash', f'ssh -L 8080:localhost:80 {H}', isolated(tmp_path, ATTACK_GUARD=setting))
+    assert out['permissionDecision'] == setting and 'T1572' in out['permissionDecisionReason']
