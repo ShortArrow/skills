@@ -280,7 +280,8 @@ def test_the_table_is_portable(tmp_path):
         if rule.get('scope') == 'line':
             assert 'any_command' in rule or 'line' in rule, ('a reader that skips newer keys would match every line', rule)
         patterns += rule.get('arguments', []) + rule.get('flag_then_value', [])
-        patterns += [rule[k] for k in ('first_argument', 'not_first_argument', 'stop_at', 'line') if k in rule]
+        patterns += [rule[k] for k in ('first_argument', 'not_first_argument', 'stop_at', 'line', 'runs_path', 'runnable',
+                                       'script_flags', 'stop_flags', 'interpreter_value_flags', 'value_flags') if k in rule]
     for p in patterns:
         assert not any(t in p for t in ('(?=', '(?!', '(?<', '\1', '\2')), p
 
@@ -393,7 +394,7 @@ def test_what_may_follow_is_listed_in_the_table_not_the_code():
         table = json.load(f)
     chain = next(r for r in table['rules'] if r['technique'] == 'ssh-chain')
     assert {'echo', 'write-output', 'write-host', '$lastexitcode', '$?'} <= set(chain['then_only'])
-    assert table['version'] == 2 and set(table['fixes']) == set(CHAIN_IDS)
+    assert table['version'] >= 2 and set(CHAIN_IDS) <= set(table['fixes'])
     with open(SCRIPT, encoding='utf-8') as f:
         source = f.read().lower()
     assert 'write-host' not in source and 'lastexitcode' not in source
@@ -446,3 +447,98 @@ def test_which_ids_are_asked_about_on_a_refusing_machine_is_in_the_table():
     with open(os.path.join(ROOT, 'plugins', 'attack-guard', 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
         table = json.load(f)
     assert table['ask_where_refused_when_only'] == ['T1021.004']
+
+
+# A throwaway script or key in a Claude Code folder (the scratchpad under %TEMP%\claude,
+# or ~/.claude) is not run or sent: an endpoint detector flags a script started from a
+# temporary folder. Reading those folders stays free.
+
+TMP = 'C:/Users/u/AppData/Local/Temp/claude/0a1b/2c3d/scratchpad'
+WIN_TMP = r'C:\Users\u\AppData\Local\Temp\claude\0a1b\2c3d\scratchpad'
+
+CLAUDE_PATH_MATCH = [
+    ('Bash', f'bash {TMP}/run.sh'),
+    ('Bash', f'python {TMP}/count.py --all'),
+    ('Bash', f'python -I {TMP}/count.py'),
+    ('Bash', f'S={TMP}; python $S/count.py'),
+    ('Bash', f'S="$TEMP/claude/0a1b/2c3d/scratchpad"; source $S/g.sh'),
+    ('Bash', '. ~/.claude/hooks/env.sh'),
+    ('Bash', f'cd {TMP} && bash run.sh'),
+    ('Bash', f'{TMP}/tool.exe --run'),
+    ('Bash', f'node {TMP}/wire.mjs'),
+    ('Bash', f'scp -i ~/.claude/keys/id_ed25519 run.sh {H}:/tmp/'),
+    ('Bash', f'scp {TMP}/run.sh {H}:/tmp/'),
+    ('Bash', f'ssh -i "$TEMP/claude/0a1b/2c3d/scratchpad/key" {H} uptime'),
+    ('Bash', f'ssh {H} pwsh -NoProfile -Command - < {TMP}/probe.ps1'),
+    ('Bash', f'scp -i {TMP}/key run.sh {H}:/tmp/'),
+    ('PowerShell', rf'pwsh -ExecutionPolicy RemoteSigned -File {WIN_TMP}\run.ps1'),
+    ('Bash', f'python -X utf8 {TMP}/count.py'),
+    ('Bash', f'ssh {H} "powershell -EncodedCommand $(base64 -w0 < {TMP}/probe.ps1)"'),
+    ('Bash', f'ssh {H} "$(cat {TMP}/run.sh)"'),
+    ('Bash', f'ssh {H} $(cat {TMP}/run.sh)'),
+    ('Bash', f'cd {TMP} && ./run.sh'),
+    ('Bash', f'cd {TMP} && ./tool.exe --run'),
+    ('Bash', f'cd {TMP} && source g.sh'),
+    ('PowerShell', rf'pwsh -NoProfile -File {WIN_TMP}\run.ps1'),
+    ('PowerShell', rf'& "{WIN_TMP}\run.ps1"'),
+    ('PowerShell', rf'$S = "{WIN_TMP}"; & "$S\run.ps1"'),
+    ('PowerShell', '. ~/.claude/profile.ps1'),
+    ('PowerShell', r'Start-Process -FilePath C:\Users\u\.claude\tools\x.exe'),
+]
+
+CLAUDE_PATH_PASS = [
+    ('Bash', 'cat ~/.claude/settings.json'),
+    ('Bash', 'grep -rn hooks ~/.claude/plugins/known_marketplaces.json'),
+    ('Bash', f'ls {TMP}'),
+    ('Bash', f'tail -5 {TMP}/out.log'),
+    ('Bash', 'claude plugin marketplace update shortarrow-skills'),
+    ('Bash', 'herdr agent read wD:p2'),
+    ('Bash', f"cat > {TMP}/body.md <<'EOF'\nbash run.sh\nEOF"),
+    ('Bash', f'gh pr edit 8 --body-file {TMP}/body.md'),
+    ('Bash', 'python -m pytest tests/'),
+    ('Bash', 'python tools/count.py ~/.claude/projects/x/y.jsonl'),
+    ('Bash', 'cd ~/.claude && git status'),
+    ('Bash', f'S={TMP}; cat $S/out.log'),
+    ('PowerShell', r'Get-Content $env:USERPROFILE\.claude\settings.json'),
+    ('PowerShell', 'Select-String -Path ~/.claude/CLAUDE.md -Pattern hooks'),
+    ('PowerShell', f'Get-ChildItem {WIN_TMP}'),
+    ('PowerShell', rf'$log = "{WIN_TMP}\test.log"; cargo test *> $log'),
+    ('PowerShell', rf'$bmp = [System.Drawing.Bitmap]::FromFile("{WIN_TMP}\shot.png")'),
+    ('PowerShell', rf'$log = "{WIN_TMP}\t.log"; Start-Process cargo -ArgumentList test -RedirectStandardOutput $log'),
+    ('PowerShell', rf'"=== {WIN_TMP} を読めるか ==="'),
+    ('Bash', f'scp {H}:/var/log/x.log {TMP}/x.log'),
+    ('Bash', f'ssh {H} uptime > {TMP}/up.txt 2>&1'),
+    ('PowerShell', f'$sp = "{WIN_TMP}"'),
+    ('PowerShell', rf"$env:GIT_CONFIG_GLOBAL='{WIN_TMP}\empty-gitconfig'; cargo test"),
+    ('PowerShell', f'$d="{WIN_TMP}"; Get-ChildItem $d'),
+    ('PowerShell', f"$s='{WIN_TMP}'; foreach($f in 'a.ps1') {{ [void][Management.Automation.Language.Parser]::ParseFile(\"$s\\$f\",[ref]$null,[ref]$e) }}"),
+    ('Bash', f'ssh {H} "cat ~/.claude/settings.json"'),
+    ('Bash', f"cd {TMP} && perl -0ne 'print' a.html"),
+    ('Bash', f"cd {TMP} && node -e 'console.log(1)'"),
+]
+
+
+@pytest.mark.parametrize('tool,command', CLAUDE_PATH_MATCH)
+def test_running_or_sending_from_a_claude_folder_is_stopped(tmp_path, tool, command):
+    out = run(tool, command, isolated(tmp_path, ATTACK_GUARD='deny'))
+    assert out and 'claude-path' in out['permissionDecisionReason'], command
+
+
+@pytest.mark.parametrize('tool,command', CLAUDE_PATH_PASS)
+def test_reading_a_claude_folder_passes(tmp_path, tool, command):
+    out = run(tool, command, isolated(tmp_path, ATTACK_GUARD='deny'))
+    assert out is None or 'claude-path' not in out['permissionDecisionReason'], command
+
+
+@pytest.mark.parametrize('setting', ['deny', 'ask'])
+def test_the_reason_says_where_the_script_belongs(tmp_path, setting):
+    out = run('Bash', f'python {TMP}/count.py', isolated(tmp_path, ATTACK_GUARD=setting))
+    assert out['permissionDecision'] == setting
+    reason = out['permissionDecisionReason']
+    assert 'tools/' in reason and 'dotfiles' in reason and 'skills' in reason and 'MITRE' not in reason
+
+
+def test_a_refusing_machine_refuses_a_key_from_a_claude_folder(tmp_path):
+    """The agreed ssh form is asked about there, but not with a key or script from a Claude Code folder."""
+    out = run('Bash', f'ssh -i ~/.claude/keys/id {H} {S}', refusing_file(tmp_path))
+    assert out['permissionDecision'] == 'deny'
