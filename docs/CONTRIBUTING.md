@@ -459,6 +459,32 @@ not for the chained line to be typed by hand.
 Each line rule names `any_command` or `line`,
 so a reader that skips the keys version 2 added matches every ssh or scp line rather than every line.
 
+The table also holds `claude-path`:
+a script, program or key in a folder whose name contains `claude`
+(Claude Code's scratchpad under `%TEMP%\claude`, or `~/.claude`)
+is not run from there or sent with ssh or scp,
+because an endpoint detector flags a throwaway script started from a temporary folder;
+the reason says to generalise the script and keep it in the repository's `tools/`,
+or in dotfiles or skills.
+Only running and sending match:
+the command itself, the script an interpreter is given,
+what `.` or `source` reads, a file fed on stdin,
+ssh's options before the host, scp's sources and key,
+a `$( )` or backtick that reads such a path for ssh, since it runs here,
+and a relative script, `./program` or sourced file after a `cd` into such a folder.
+Reading, writing and listing those folders,
+a value a variable only stores,
+a file a `>` redirect writes,
+scp's destination and a bare path in the command ssh hands the other machine all pass,
+since an agent reads its own settings and memory all day.
+Replayed over the Bash and PowerShell calls recorded on one development machine,
+a match of such a path anywhere in the command text took about five times as many calls as this rule,
+nearly all of them reads.
+The line's own variables are put in before matching,
+so `S=<scratchpad>; python $S/x.py` matches.
+The rule's lists (`interpreters`, `senders`, `copiers`, `sourcers` and the rest) are in the table,
+and its `line` key keeps a reader that skips the keys version 3 added to lines that name such a folder.
+
 Every script hook command ends in `|| true` and runs in bash.
 A Python hook starts through `hooks/run-python.sh`,
 which takes python3 or python, whichever runs as Python 3:

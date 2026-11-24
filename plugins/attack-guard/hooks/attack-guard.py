@@ -6,9 +6,10 @@ intruder's, so these shapes are left to a person at their own terminal. Which sh
 under which technique id, is the table attack-techniques.json beside this file, which
 other hooks may read as well. Its semantics:
 
-  version      2: line rules may use commands_from_each, then_only and remote_command_of.
+  version      3: line rules may use commands_from_each, then_only and remote_command_of (2),
+               and runs_path with the lists it reads (3).
   techniques   id -> ATT&CK name, as attack.mitre.org gives it today, or for an id that is not
-               ATT&CK's (canary, ssh-chain, ssh-scp-same-line) a name of its own.
+               ATT&CK's (canary, ssh-chain, ssh-scp-same-line, claude-path) a name of its own.
   fixes        id -> how to do the same thing in the shape that is allowed; the reason gives it
                apart from the ATT&CK list.
   prefixes     words skipped before the command name, with the options and numbers after them.
@@ -37,6 +38,27 @@ other hooks may read as well. Its semantics:
                          one on the next line or inside $( ));
       remote_command_of  for a command named here, the arguments it hands the remote shell are
                          read the same way, so ssh host "a && b" is a and b;
+      runs_path          some simple command runs or sends a path this regex finds, after the
+                         line's own variables (S=..., $S = ..., $S=..., $env:X=...) are put in:
+                           the command itself, when "runnable" finds it; a value a PowerShell
+                             assignment only stores is not run;
+                           the script an "interpreters" command is given: the value after
+                             "script_flags" wherever it stands, else its first word that is not
+                             an option or the value of an "interpreter_value_flags" option,
+                             unless a "stop_flags" option (a command line, a module) comes first;
+                           any argument of a "sourcers" command;
+                           a "copiers" command's arguments except the destination it receives into;
+                           a "senders" command's options before the host, with the values of
+                             "value_flags" options (matched case-sensitively, as ssh's -p and -P
+                             differ), and any $( ) or backtick inside the command it hands the
+                             other machine, since that runs here; a bare path in that command is
+                             the other machine's;
+                           a file fed on stdin with < to an interpreter or a sender;
+                           a $( ) or backtick on a line with a sender that reads such a path;
+                           after a "directory_changers" command moved into such a path, a
+                             relative script, ./program or sourced file.
+                         A file a > redirect writes is not run, and Start-Process's file is read
+                         as a runner's line.
       line               the line matches.
 
 Each word counts only where a shell runs it as a command: at the start of the line or
@@ -192,9 +214,12 @@ def load_table():
     for rule in table['rules']:
         f = flags(rule)
         rule['_arguments'] = [re.compile(p, f) for p in rule.get('arguments', [])]
-        for key in ('first_argument', 'not_first_argument', 'stop_at', 'line'):
+        for key in ('first_argument', 'not_first_argument', 'stop_at', 'line', 'runs_path', 'runnable', 'script_flags', 'interpreter_value_flags',
+                    'stop_flags'):
             if key in rule:
                 rule['_' + key] = re.compile(rule[key], f)
+        if 'value_flags' in rule:
+            rule['_value_flags'] = re.compile(rule['value_flags'])
         if 'flag_then_value' in rule:
             rule['_flag_then_value'] = [re.compile(p, f) for p in rule['flag_then_value']]
     return table
@@ -223,7 +248,7 @@ def command_matches(rule, name, exe, arguments, powershell):
     return True
 
 
-def line_matches(rule, command, parsed):
+def line_matches(rule, command, parsed, powershell=False, prefixes=()):
     """Whether a whole command line meets a line rule."""
     names = [name for _, _, (name, _, _) in parsed]
     if 'any_command' in rule and not set(rule['any_command']) & set(names):
@@ -235,7 +260,123 @@ def line_matches(rule, command, parsed):
         return False
     if 'then_only' in rule and only_results_follow(rule, parsed):
         return False
+    if 'runs_path' in rule and not runs_path(rule, command, powershell, prefixes):
+        return False
     return '_line' not in rule or bool(rule['_line'].search(command))
+
+
+VARIABLE = re.compile(r'\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?')
+POWERSHELL_ASSIGNMENT = re.compile(r'^\$(?:env:)?([A-Za-z_][A-Za-z0-9_]*)=')
+SUBSTITUTION = re.compile(r'\$\([^)]*\)|`[^`]*`')
+
+
+def runs_path(rule, command, powershell, prefixes):
+    """Whether a simple command on the line runs or sends a path rule['_runs_path'] finds."""
+    path, variables, moved_in = rule['_runs_path'], {}, False
+    sender_on_line = substitution_reads_path = False
+
+    def expanded(word):
+        return VARIABLE.sub(lambda m: variables.get(m.group(1).lower(), m.group(0)), word)
+
+    def here(word):
+        return moved_in and not re.match(r'^([\\/~$]|[A-Za-z]:)', word)
+
+    for ops, words in commands(command, powershell):
+        for word in words:
+            if ASSIGNMENT.match(word):
+                key, value = word.split('=', 1)
+                variables[key.lower()] = expanded(value)
+        stored_only = len(words) == 3 and words[0].startswith('$') and words[1] == '='
+        if len(words) > 2 and words[0].startswith('$') and words[1] == '=':
+            variables[words[0][1:].lower()] = expanded(words[2])
+        joined = POWERSHELL_ASSIGNMENT.match(words[0]) if powershell and len(words) == 1 else None
+        if joined:
+            variables[joined.group(1).lower()] = expanded(words[0][joined.end():])
+            continue
+        words = [expanded(w) for w in words]
+        name, _, arguments = name_and_arguments(words, prefixes)
+        if not name:
+            continue
+        written = words[len(words) - len(arguments) - 1]
+        arguments = not_written_to(arguments)
+        stdin = [b for a, b in zip(arguments, arguments[1:]) if a == '<'] + [a[1:] for a in arguments if a.startswith('<') and len(a) > 1]
+        if name in rule['directory_changers']:
+            moved_in = bool(arguments) and bool(path.search(arguments[0] + '/'))
+            continue
+        if set(ops) & {'$(', '`'} and any(path.search(a) for a in arguments + stdin):
+            substitution_reads_path = True
+        runnable = rule['_runnable'].search(written) and not stored_only
+        if runnable and (path.search(written) or (here(written) and re.search(r'[\\/]', written))):
+            return True
+        if name in rule['copiers']:
+            last = max((i for i, a in enumerate(arguments) if not a.startswith('-')), default=None)
+            sent = arguments if last is None else arguments[:last] + arguments[last + 1:]
+        elif name in rule['senders']:
+            options = options_before_host(rule, arguments)
+            remote = ' '.join(arguments[len(options):])
+            sent = options + stdin + [m.group(0) for m in SUBSTITUTION.finditer(remote)]
+        elif name in rule['sourcers']:
+            if any(here(a) for a in arguments):
+                return True
+            sent = arguments
+        else:
+            sent = stdin if name in rule['interpreters'] else []
+        sender_on_line = sender_on_line or name in rule['senders']
+        if any(path.search(a) for a in sent):
+            return True
+        if name in rule['interpreters']:
+            script = interpreter_script(rule, arguments)
+            if script and (path.search(script) or here(script)):
+                return True
+    return sender_on_line and substitution_reads_path
+
+
+def options_before_host(rule, arguments):
+    """ssh's options and their values, up to the host; what follows runs on the other machine."""
+    kept, i = [], 0
+    while i < len(arguments) and arguments[i].startswith('-'):
+        kept.append(arguments[i])
+        if rule['_value_flags'].match(arguments[i]) and i + 1 < len(arguments):
+            kept.append(arguments[i + 1])
+            i += 1
+        i += 1
+    return kept
+
+
+OUTPUT_REDIRECT = re.compile(r'^(\d*|&)>>?(&\d*)?$')
+
+
+def not_written_to(arguments):
+    """The arguments without the files a > redirect writes, given apart (> x) or joined (>x, 2>x)."""
+    kept, skip = [], False
+    for a in arguments:
+        if skip:
+            skip = False
+        elif OUTPUT_REDIRECT.match(a):
+            skip = not a.endswith(('&1', '&2'))
+        elif not re.match(r'^(\d*|&)>', a):
+            kept.append(a)
+    return kept
+
+
+def interpreter_script(rule, arguments):
+    """The script an interpreter is given, or None when it is given a command line or a module:
+    the value of a script flag wherever it stands, else the first word that is neither an
+    option nor the value of one."""
+    for i, a in enumerate(arguments[:-1]):
+        if rule['_script_flags'].search(a):
+            return arguments[i + 1]
+    skip = False
+    for a in arguments:
+        if skip:
+            skip = False
+        elif rule['_stop_flags'].search(a):
+            return None
+        elif rule['_interpreter_value_flags'].search(a):
+            skip = True
+        elif not a.startswith('-'):
+            return a
+    return None
 
 
 def only_results_follow(rule, parsed):
@@ -299,7 +440,7 @@ def matches(tool, command, table=None, depth=0):
                     tool_inside = 'PowerShell' if runner['parse_as'] == 'powershell' else 'Bash'
                     found += matches(tool_inside, inner, table, depth + 1)
     for rule in table['rules']:
-        if rule.get('scope') == 'line' and line_matches(rule, command, parsed):
+        if rule.get('scope') == 'line' and line_matches(rule, command, parsed, powershell, table['prefixes']):
             found.append((rule['technique'], command.strip()))
     return found
 
@@ -357,7 +498,7 @@ def reason(found, command, decision):
     head = f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
     head += ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t]}' for t, _ in seen if t in fixes)
     if decision == 'deny' and any(t in fixes for t, _ in seen):
-        return head + 'このマシンでは、エージェントからは実行しない。上の形に直したうえで、要るなら、ユーザーに頼んで、ユーザー自身の端末で 1 行ずつ手で打ってもらう。'
+        return head + 'このマシンでは、エージェントからは実行しない。上の形に直したうえで、要るなら、ユーザーに頼んで、ユーザー自身の端末で手で打ってもらう。'
     if decision == 'deny':
         return (head + 'このマシンでは、エージェントからは実行しない。要るなら、ユーザーに頼んで、'
                 f'ユーザー自身の端末で手で打ってもらう：{command.strip()}')
