@@ -488,7 +488,17 @@ CLAUDE_PATH_MATCH = [
     ('PowerShell', rf'$S = "{WIN_TMP}"; & "$S\run.ps1"'),
     ('PowerShell', '. ~/.claude/profile.ps1'),
     ('PowerShell', r'Start-Process -FilePath C:\Users\u\.claude\tools\x.exe'),
+    # A path on the other machine counts too, in what ssh hands it and in scp's remote side.
+    ('Bash', f'ssh {H} "cat ~/.claude/settings.json"'),
+    ('Bash', rf'ssh {H} "dir D:\claude-rec-217"'),
+    ('Bash', f'scp run.ps1 {H}:D:/claude-rec-217/'),
+    ('Bash', f'scp {H}:/var/log/x.log {TMP}/x.log'),
 ]
+
+# On a machine set to ask, a path named for claude on the other machine must stop the line
+# before T1021.004 asks, or allowing the ask runs the claude path as is.
+REMOTE_CLAUDE_LINE = (rf"ssh {H} 'powershell -NoProfile -ExecutionPolicy RemoteSigned -File C:\work\start-check.ps1 "
+                      rf"-Dll publish -Minutes 1 -RecordRoot D:\claude-rec-217' > V:/work/run.log 2>&1")
 
 CLAUDE_PATH_PASS = [
     ('Bash', 'cat ~/.claude/settings.json'),
@@ -512,13 +522,13 @@ CLAUDE_PATH_PASS = [
     ('PowerShell', rf'$bmp = [System.Drawing.Bitmap]::FromFile("{WIN_TMP}\shot.png")'),
     ('PowerShell', rf'$log = "{WIN_TMP}\t.log"; Start-Process cargo -ArgumentList test -RedirectStandardOutput $log'),
     ('PowerShell', rf'"=== {WIN_TMP} を読めるか ==="'),
-    ('Bash', f'scp {H}:/var/log/x.log {TMP}/x.log'),
     ('Bash', f'ssh {H} uptime > {TMP}/up.txt 2>&1'),
+    ('Bash', f'scp CLAUDE.md {H}:/tmp/'),
+    ('Bash', rf'ssh {H} "type C:\work\CLAUDE.md"'),
     ('PowerShell', f'$sp = "{WIN_TMP}"'),
     ('PowerShell', rf"$env:GIT_CONFIG_GLOBAL='{WIN_TMP}\empty-gitconfig'; cargo test"),
     ('PowerShell', f'$d="{WIN_TMP}"; Get-ChildItem $d'),
     ('PowerShell', f"$s='{WIN_TMP}'; foreach($f in 'a.ps1') {{ [void][Management.Automation.Language.Parser]::ParseFile(\"$s\\$f\",[ref]$null,[ref]$e) }}"),
-    ('Bash', f'ssh {H} "cat ~/.claude/settings.json"'),
     ('Bash', f"cd {TMP} && perl -0ne 'print' a.html"),
     ('Bash', f"cd {TMP} && node -e 'console.log(1)'"),
 ]
@@ -526,8 +536,38 @@ CLAUDE_PATH_PASS = [
 
 @pytest.mark.parametrize('tool,command', CLAUDE_PATH_MATCH)
 def test_running_or_sending_from_a_claude_folder_is_stopped(tmp_path, tool, command):
-    out = run(tool, command, isolated(tmp_path, ATTACK_GUARD='deny'))
-    assert out and 'claude-path' in out['permissionDecisionReason'], command
+    """Refused even where ATT&CK shapes are only asked about, so allowing an ask cannot run it."""
+    out = run(tool, command, isolated(tmp_path, ATTACK_GUARD='ask'))
+    assert out and out['permissionDecision'] == 'deny' and 'claude-path' in out['permissionDecisionReason'], command
+
+
+@pytest.mark.parametrize('setting', [None, 'ask', 'deny'])
+def test_a_claude_path_on_the_other_machine_is_refused_before_t1021_asks(tmp_path, setting):
+    env = isolated(tmp_path, **({'ATTACK_GUARD': setting} if setting else {}))
+    out = run('Bash', REMOTE_CLAUDE_LINE, env)
+    reason = out['permissionDecisionReason']
+    assert out['permissionDecision'] == 'deny'
+    assert 'claude-path' in reason and reason.index('claude-path') < reason.index('T1021.004')
+
+
+def test_the_reason_names_the_path_and_how_to_rewrite_the_line(tmp_path):
+    """The agent reads this and retypes the line itself; the text is fixed here so it stays usable."""
+    reason = run('Bash', REMOTE_CLAUDE_LINE, isolated(tmp_path, ATTACK_GUARD='ask'))['permissionDecisionReason']
+    assert reason.startswith(
+        'claude-path（A path in a folder named for claude, run here or used with ssh or scp）：'
+        r'claude を含むパス D:\claude-rec-217 を使っている。'
+        'claude を含まないディレクトリに置き換えて打ち直す。'
+        'スクリプトなら使い捨てにせず、一般化して、そのリポジトリの tools/ などのツールのフォルダか、'
+        'dotfiles か skills の汎用のフォルダに置き、そこから実行する。'
+        'MITRE ATT&CK の技術に当てはまる形のコマンド：T1021.004（Remote Services: SSH）：'), reason
+    assert reason.endswith('このマシンの設定にかかわらず、エージェントからは実行しない。上のとおり書き直してから、もう一度実行する。')
+
+
+def test_the_rewritten_line_is_only_asked_about(tmp_path):
+    """Following the reason, the same line with a folder not named for claude is the ATT&CK ask alone."""
+    rewritten = REMOTE_CLAUDE_LINE.replace(r'D:\claude-rec-217', r'D:\rec-217')
+    out = run('Bash', rewritten, isolated(tmp_path, ATTACK_GUARD='ask'))
+    assert out['permissionDecision'] == 'ask' and 'claude-path' not in out['permissionDecisionReason']
 
 
 @pytest.mark.parametrize('tool,command', CLAUDE_PATH_PASS)
@@ -539,7 +579,7 @@ def test_reading_a_claude_folder_passes(tmp_path, tool, command):
 @pytest.mark.parametrize('setting', ['deny', 'ask'])
 def test_the_reason_says_where_the_script_belongs(tmp_path, setting):
     out = run('Bash', f'python {TMP}/count.py', isolated(tmp_path, ATTACK_GUARD=setting))
-    assert out['permissionDecision'] == setting
+    assert out['permissionDecision'] == 'deny'
     reason = out['permissionDecisionReason']
     assert 'tools/' in reason and 'dotfiles' in reason and 'skills' in reason and 'MITRE' not in reason
 
