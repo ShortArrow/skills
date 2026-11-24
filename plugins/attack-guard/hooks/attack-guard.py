@@ -72,9 +72,9 @@ Whether a match is refused or asked about is the machine's, never the repository
   {"deny_hosts": [glob...], "deny_remotes": [glob...]}, refuses on a host whose name
   matches, or in a clone with a remote URL that matches (case-insensitive globs);
   anything else asks. ATTACK_GUARD_HOSTNAME replaces the host name (tests).
-  Where the file refuses, a command whose ids are all in the table's
-  ask_where_refused_when_only (ssh or scp in the agreed form) is asked about instead;
-  ATTACK_GUARD=deny refuses it as well.
+  A command whose ids are all in the table's pass_when_only (a lone ssh or scp, or one
+  followed only by a command that shows a result) passes with no verdict; any other id on
+  the line, or an always_deny one, still decides. ATTACK_GUARD=deny refuses it as well.
 
 Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow.
 """
@@ -483,12 +483,12 @@ def mode(cwd):
     return 'ask'
 
 
-def asked_where_refused(found):
-    """Whether every id found is one the table asks about even on a machine whose file refuses;
+def passes_alone(found):
+    """Whether every id found is one the table lets through on its own (a lone ssh or scp);
     ATTACK_GUARD=deny refuses them all the same."""
     if os.environ.get('ATTACK_GUARD', '').strip().lower() == 'deny':
         return False
-    return {t for t, _ in found} <= set(TABLE_RULES.get('ask_where_refused_when_only', []))
+    return {t for t, _ in found} <= set(TABLE_RULES.get('pass_when_only', []))
 
 
 def reason(found, command, decision):
@@ -500,10 +500,8 @@ def reason(found, command, decision):
     listed = '、'.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{w}' for t, w in seen if t not in fixes)
     head = ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t].replace("{path}", w)}' for t, w in seen if t in fixes)
     head += f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
-    if decision == 'deny' and any(t in fixes and '{path}' in fixes[t] for t, _ in seen):
-        return head + 'このマシンの設定にかかわらず、エージェントからは実行しない。上のとおり書き直してから、もう一度実行する。'
     if decision == 'deny' and any(t in fixes for t, _ in seen):
-        return head + 'このマシンでは、エージェントからは実行しない。上の形に直したうえで、要るなら、ユーザーに頼んで、ユーザー自身の端末で手で打ってもらう。'
+        return head + 'このマシンの設定にかかわらず、エージェントからは実行しない。上のとおり書き直してから、もう一度実行する。'
     if decision == 'deny':
         return (head + 'このマシンでは、エージェントからは実行しない。要るなら、ユーザーに頼んで、'
                 f'ユーザー自身の端末で手で打ってもらう：{command.strip()}')
@@ -519,10 +517,11 @@ def main():
     found = matches(tool, command)
     if not found:
         return
-    decision = 'deny' if ('!deny', '') in found else mode(data.get('cwd') or os.getcwd())
+    refused = ('!deny', '') in found
     found = [f for f in found if f[0] != '!deny']
-    if decision == 'deny' and asked_where_refused(found):
-        decision = 'ask'
+    if not refused and passes_alone(found):
+        return
+    decision = 'deny' if refused else mode(data.get('cwd') or os.getcwd())
     verdict = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
                                                  'permissionDecisionReason': reason(found, command, decision)}},
                          ensure_ascii=False)

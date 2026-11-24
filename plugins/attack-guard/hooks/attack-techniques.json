@@ -38,7 +38,7 @@
     "ssh-chain": "ssh・scp を含む行で後ろにつないでよいのは、結果を見せるもの（echo $?、Write-Output $LASTEXITCODE など）だけ。いくつもの処理が要るなら、スクリプトに書いて scp で送り、ssh ではそのスクリプトを起動する 1 行だけを実行する。",
     "claude-path": "claude を含むパス {path} を使っている。claude を含まないディレクトリに置き換えて打ち直す。スクリプトなら使い捨てにせず、一般化して、そのリポジトリの tools/ などのツールのフォルダか、dotfiles か skills の汎用のフォルダに置き、そこから実行する。"
   },
-  "ask_where_refused_when_only": ["T1021.004"],
+  "pass_when_only": ["T1021.004"],
   "prefixes": ["sudo", "env", "nice", "nohup", "time", "command", "exec", "if", "elseif", "then", "else", "elif", "while", "until", "do", "!", "."],
   "runners": [
     {"commands": ["cmd"], "script_after": "^/[ck]$", "parse_as": "powershell"},
@@ -119,10 +119,11 @@
     {"technique": "T1070.003", "scope": "line", "any_command": ["remove-item", "ri", "rm", "del", "erase", "clear-content", "clc"],
      "line": "historysavepath|consolehost_history|\\.(bash|zsh)_history"},
     {"technique": "T1046", "scope": "line", "line": "[<>]\\s*/dev/tcp/"},
-    {"technique": "ssh-scp-same-line", "scope": "line", "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
+    {"technique": "ssh-scp-same-line", "scope": "line", "always_deny": true, "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
      "commands_from_each": [["ssh", "plink"], ["scp", "pscp", "sftp"]]},
-    {"technique": "ssh-chain", "scope": "line", "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
-     "then_only": ["echo", "printf", "write-output", "write", "write-host", "$?", "$lastexitcode"],
+    {"technique": "ssh-chain", "scope": "line", "always_deny": true, "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
+     "then_only": ["echo", "printf", "write-output", "write", "write-host", "$?", "$lastexitcode",
+                   "grep", "rg", "findstr", "select-string", "sls", "head", "tail", "select-object", "select"],
      "remote_command_of": ["ssh", "plink"]},
     {"technique": "claude-path", "scope": "line", "always_deny": true,
      "line": "claude[^\\\\/\\s'\"]*[\\\\/]|[\\\\/:][^\\\\/\\s'\".]*claude[^\\\\/\\s'\".]*(\\s|'|\"|$)",
