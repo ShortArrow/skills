@@ -48,6 +48,9 @@ MATCH = [
      'T1090.001'),
     # T1552, T1003, T1555: keys and credentials.
     ('Bash', 'cat ~/.ssh/id_ed25519', 'T1552.004'),
+    ('Bash', 'grep -c BEGIN ~/.ssh/id_ed25519', 'T1552.004'),
+    ('Bash', 'rg -c BEGIN ~/.ssh/id_ed25519', 'T1552.004'),
+    ('PowerShell', r'rg.exe -c BEGIN $env:USERPROFILE\.ssh\id_rsa', 'T1552.004'),
     ('PowerShell', 'Get-Content $env:USERPROFILE\\.ssh\\id_rsa', 'T1552.004'),
     ('PowerShell', 'type C:\\keys\\server.ppk', 'T1552.004'),
     ('Bash', 'ssh-keygen -y -f ~/.ssh/id_ed25519', 'T1552.004'),
@@ -132,6 +135,7 @@ PASS = [
     # The words as text: quoted, commented, in a heredoc, or an argument.
     ('Bash', 'git commit -m "ssh と scp は人が打つ"'),
     ('Bash', "grep -rn 'ssh -L' notes.md"),
+    ('Bash', "rg -n 'ssh -L' notes.md"),
     ('Bash', 'echo scp; echo ssh'),
     ('Bash', 'ls  # ssh host later'),
     ('Bash', "cat <<'EOF' > notes.md\nssh host uptime\nschtasks /create /tn x\nEOF"),
@@ -489,6 +493,8 @@ CLAUDE_PATH_MATCH = [
 CLAUDE_PATH_PASS = [
     ('Bash', 'cat ~/.claude/settings.json'),
     ('Bash', 'grep -rn hooks ~/.claude/plugins/known_marketplaces.json'),
+    ('Bash', 'rg -n hooks ~/.claude/plugins/known_marketplaces.json'),
+    ('PowerShell', r'rg -n hooks $env:USERPROFILE\.claude\settings.json'),
     ('Bash', f'ls {TMP}'),
     ('Bash', f'tail -5 {TMP}/out.log'),
     ('Bash', 'claude plugin marketplace update shortarrow-skills'),
