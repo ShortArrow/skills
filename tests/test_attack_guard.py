@@ -347,7 +347,7 @@ CHAIN_PASS = [
     ('Bash', f'ssh {H} {S} && echo ok || echo failed'),
     ('Bash', f'ssh {H} {S} 2>&1; echo "exit $?"'),
     ('Bash', f'ssh {H} uptime >&2'),
-    ('Bash', f"ssh {H} uptime &> /dev/null; printf '%s\n' $?"),
+    ('Bash', rf"ssh {H} uptime &> /dev/null; printf '%s\n' $?"),
     ('Bash', f'ssh {H} {S}\necho $?'),
     ('Bash', f"ssh {H} '{S}; echo $?'"),
     ('Bash', f'x=$(ssh {H} hostname); echo "$x"'),
@@ -356,7 +356,7 @@ CHAIN_PASS = [
     ('PowerShell', f'ssh {H} {P}; Write-Host "exit: $LASTEXITCODE"'),
     ('PowerShell', f'ssh {H} {P}; echo $?'),
     ('PowerShell', f'$out = ssh {H} uptime 2>&1; Write-Output $out'),
-    ('PowerShell', f'& "C:\Windows\System32\OpenSSH\ssh.exe" {H} uptime'),
+    ('PowerShell', rf'& "C:\Windows\System32\OpenSSH\ssh.exe" {H} uptime'),
     ('Bash', f'ssh -i ${{HOME}}/.ssh/key {H} {S}; echo ${{?}}'),
     ('Bash', f'scp run.sh ${{T}}:/tmp/'),
     ('PowerShell', f'scp ${{env:TEMP}}/run.ps1 {H}:C:/tmp/'),
@@ -389,7 +389,7 @@ def test_the_reason_says_how_to_send_and_run_it_and_does_not_call_it_attack(tmp_
 
 
 def test_what_may_follow_is_listed_in_the_table_not_the_code():
-    with open(os.path.join(ROOT, 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
+    with open(os.path.join(ROOT, 'plugins', 'attack-guard', 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
         table = json.load(f)
     chain = next(r for r in table['rules'] if r['technique'] == 'ssh-chain')
     assert {'echo', 'write-output', 'write-host', '$lastexitcode', '$?'} <= set(chain['then_only'])
@@ -443,6 +443,6 @@ def test_attack_guard_deny_refuses_the_agreed_form_too(tmp_path, tool, command):
 
 
 def test_which_ids_are_asked_about_on_a_refusing_machine_is_in_the_table():
-    with open(os.path.join(ROOT, 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
+    with open(os.path.join(ROOT, 'plugins', 'attack-guard', 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
         table = json.load(f)
     assert table['ask_where_refused_when_only'] == ['T1021.004']
