@@ -23,7 +23,7 @@ other hooks may read as well. Its semantics:
       first_argument     the first argument matches; not_first_argument: it does not;
       arguments          each regex matches some argument;
       flag_then_value    some argument matches the first regex and the next one the second.
-    "always_deny": true refuses whatever the machine's setting is (the canary).
+    "always_deny": true refuses whatever the machine's setting is (the canary, claude-path); on a line rule too.
   runners      commands that run another command line, read with the same rules, up to three deep:
       commands, parse_as   the runner's names, and whether the line inside is read as bash or PowerShell;
       script_after         the line is the arguments after the first one matching (cmd /c, bash -c, pwsh -Command);
@@ -47,18 +47,17 @@ other hooks may read as well. Its semantics:
                              an option or the value of an "interpreter_value_flags" option,
                              unless a "stop_flags" option (a command line, a module) comes first;
                            any argument of a "sourcers" command;
-                           a "copiers" command's arguments except the destination it receives into;
-                           a "senders" command's options before the host, with the values of
-                             "value_flags" options (matched case-sensitively, as ssh's -p and -P
-                             differ), and any $( ) or backtick inside the command it hands the
-                             other machine, since that runs here; a bare path in that command is
-                             the other machine's;
-                           a file fed on stdin with < to an interpreter or a sender;
+                           any argument of a "senders" command (ssh, scp), or a file fed to it on
+                             stdin, where "sent_path" finds a folder named for claude: the key,
+                             the files sent or received, and paths on the other machine, in the
+                             command ssh hands it or on scp's remote side;
+                           a file fed on stdin with < to an interpreter;
                            a $( ) or backtick on a line with a sender that reads such a path;
                            after a "directory_changers" command moved into such a path, a
                              relative script, ./program or sourced file.
                          A file a > redirect writes is not run, and Start-Process's file is read
-                         as a runner's line.
+                         as a runner's line. The path found is what the reason names, put in
+                         for {path} in the rule's fix.
       line               the line matches.
 
 Each word counts only where a shell runs it as a command: at the start of the line or
@@ -214,12 +213,10 @@ def load_table():
     for rule in table['rules']:
         f = flags(rule)
         rule['_arguments'] = [re.compile(p, f) for p in rule.get('arguments', [])]
-        for key in ('first_argument', 'not_first_argument', 'stop_at', 'line', 'runs_path', 'runnable', 'script_flags', 'interpreter_value_flags',
-                    'stop_flags'):
+        for key in ('first_argument', 'not_first_argument', 'stop_at', 'line', 'runs_path', 'sent_path', 'runnable',
+                    'script_flags', 'interpreter_value_flags', 'stop_flags'):
             if key in rule:
                 rule['_' + key] = re.compile(rule[key], f)
-        if 'value_flags' in rule:
-            rule['_value_flags'] = re.compile(rule['value_flags'])
         if 'flag_then_value' in rule:
             rule['_flag_then_value'] = [re.compile(p, f) for p in rule['flag_then_value']]
     return table
@@ -249,7 +246,8 @@ def command_matches(rule, name, exe, arguments, powershell):
 
 
 def line_matches(rule, command, parsed, powershell=False, prefixes=()):
-    """Whether a whole command line meets a line rule."""
+    """Whether a whole command line meets a line rule: False, True, or for a runs_path rule the
+    path it found."""
     names = [name for _, _, (name, _, _) in parsed]
     if 'any_command' in rule and not set(rule['any_command']) & set(names):
         return False
@@ -260,26 +258,38 @@ def line_matches(rule, command, parsed, powershell=False, prefixes=()):
         return False
     if 'then_only' in rule and only_results_follow(rule, parsed):
         return False
-    if 'runs_path' in rule and not runs_path(rule, command, powershell, prefixes):
+    hit = runs_path(rule, command, powershell, prefixes) if 'runs_path' in rule else ''
+    if 'runs_path' in rule and not hit:
         return False
-    return '_line' not in rule or bool(rule['_line'].search(command))
+    if '_line' in rule and not rule['_line'].search(command):
+        return False
+    return hit or True
 
 
 VARIABLE = re.compile(r'\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?')
 POWERSHELL_ASSIGNMENT = re.compile(r'^\$(?:env:)?([A-Za-z_][A-Za-z0-9_]*)=')
-SUBSTITUTION = re.compile(r'\$\([^)]*\)|`[^`]*`')
 
 
 def runs_path(rule, command, powershell, prefixes):
-    """Whether a simple command on the line runs or sends a path rule['_runs_path'] finds."""
-    path, variables, moved_in = rule['_runs_path'], {}, False
-    sender_on_line = substitution_reads_path = False
+    """The path a simple command on the line runs or sends that rule['_runs_path'] finds (or, for
+    ssh and scp, rule['_sent_path'] anywhere in their arguments, the other machine's side too),
+    or '' when there is none."""
+    path, sent_path, variables, moved_in = rule['_runs_path'], rule['_sent_path'], {}, ''
+    sender_on_line, substitution_reads = False, ''
 
     def expanded(word):
         return VARIABLE.sub(lambda m: variables.get(m.group(1).lower(), m.group(0)), word)
 
     def here(word):
-        return moved_in and not re.match(r'^([\\/~$]|[A-Za-z]:)', word)
+        return bool(moved_in) and not re.match(r'^([\\/~$]|[A-Za-z]:)', word)
+
+    def found(texts, pattern=path):
+        """The whitespace- or quote-delimited path in texts that pattern finds, or ''."""
+        for text in texts:
+            for token in re.split(r'[\s\'"]+', text):
+                if pattern.search(token + ' '):
+                    return token
+        return ''
 
     for ops, words in commands(command, powershell):
         for word in words:
@@ -301,46 +311,36 @@ def runs_path(rule, command, powershell, prefixes):
         arguments = not_written_to(arguments)
         stdin = [b for a, b in zip(arguments, arguments[1:]) if a == '<'] + [a[1:] for a in arguments if a.startswith('<') and len(a) > 1]
         if name in rule['directory_changers']:
-            moved_in = bool(arguments) and bool(path.search(arguments[0] + '/'))
+            moved_in = arguments[0] if arguments and path.search(arguments[0] + '/') else ''
             continue
-        if set(ops) & {'$(', '`'} and any(path.search(a) for a in arguments + stdin):
-            substitution_reads_path = True
+        if set(ops) & {'$(', '`'}:
+            substitution_reads = substitution_reads or found(arguments + stdin)
         runnable = rule['_runnable'].search(written) and not stored_only
-        if runnable and (path.search(written) or (here(written) and re.search(r'[\\/]', written))):
-            return True
-        if name in rule['copiers']:
-            last = max((i for i, a in enumerate(arguments) if not a.startswith('-')), default=None)
-            sent = arguments if last is None else arguments[:last] + arguments[last + 1:]
-        elif name in rule['senders']:
-            options = options_before_host(rule, arguments)
-            remote = ' '.join(arguments[len(options):])
-            sent = options + stdin + [m.group(0) for m in SUBSTITUTION.finditer(remote)]
-        elif name in rule['sourcers']:
+        if runnable and path.search(written):
+            return written
+        if runnable and here(written) and re.search(r'[\\/]', written):
+            return moved_in
+        if name in rule['senders']:
+            sender_on_line = True
+            hit = found(arguments + stdin, sent_path)
+            if hit:
+                return hit
+            continue
+        if name in rule['sourcers']:
             if any(here(a) for a in arguments):
-                return True
-            sent = arguments
+                return moved_in
+            hit = found(arguments)
         else:
-            sent = stdin if name in rule['interpreters'] else []
-        sender_on_line = sender_on_line or name in rule['senders']
-        if any(path.search(a) for a in sent):
-            return True
+            hit = found(stdin) if name in rule['interpreters'] else ''
+        if hit:
+            return hit
         if name in rule['interpreters']:
             script = interpreter_script(rule, arguments)
-            if script and (path.search(script) or here(script)):
-                return True
-    return sender_on_line and substitution_reads_path
-
-
-def options_before_host(rule, arguments):
-    """ssh's options and their values, up to the host; what follows runs on the other machine."""
-    kept, i = [], 0
-    while i < len(arguments) and arguments[i].startswith('-'):
-        kept.append(arguments[i])
-        if rule['_value_flags'].match(arguments[i]) and i + 1 < len(arguments):
-            kept.append(arguments[i + 1])
-            i += 1
-        i += 1
-    return kept
+            if script and path.search(script):
+                return script
+            if script and here(script):
+                return moved_in
+    return substitution_reads if sender_on_line else ''
 
 
 OUTPUT_REDIRECT = re.compile(r'^(\d*|&)>>?(&\d*)?$')
@@ -440,8 +440,11 @@ def matches(tool, command, table=None, depth=0):
                     tool_inside = 'PowerShell' if runner['parse_as'] == 'powershell' else 'Bash'
                     found += matches(tool_inside, inner, table, depth + 1)
     for rule in table['rules']:
-        if rule.get('scope') == 'line' and line_matches(rule, command, parsed, powershell, table['prefixes']):
-            found.append((rule['technique'], command.strip()))
+        hit = rule.get('scope') == 'line' and line_matches(rule, command, parsed, powershell, table['prefixes'])
+        if hit:
+            found.append((rule['technique'], hit if isinstance(hit, str) else command.strip()))
+            if rule.get('always_deny'):
+                found.append(('!deny', ''))
     return found
 
 
@@ -495,8 +498,10 @@ def reason(found, command, decision):
             seen.append((technique, words))
     fixes = TABLE_RULES.get('fixes', {})
     listed = '、'.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{w}' for t, w in seen if t not in fixes)
-    head = f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
-    head += ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t]}' for t, _ in seen if t in fixes)
+    head = ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t].replace("{path}", w)}' for t, w in seen if t in fixes)
+    head += f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
+    if decision == 'deny' and any(t in fixes and '{path}' in fixes[t] for t, _ in seen):
+        return head + 'このマシンの設定にかかわらず、エージェントからは実行しない。上のとおり書き直してから、もう一度実行する。'
     if decision == 'deny' and any(t in fixes for t, _ in seen):
         return head + 'このマシンでは、エージェントからは実行しない。上の形に直したうえで、要るなら、ユーザーに頼んで、ユーザー自身の端末で手で打ってもらう。'
     if decision == 'deny':

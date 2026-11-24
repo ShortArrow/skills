@@ -31,12 +31,12 @@
     "canary": "attack-guard canary: a harmless fixed line that shows the hook is live",
     "ssh-scp-same-line": "Agreed ssh and scp form: sending and running are separate lines",
     "ssh-chain": "Agreed ssh and scp form: only a command that shows a result may follow",
-    "claude-path": "A script, program or key run or sent from a Claude Code folder (the scratchpad, ~/.claude)"
+    "claude-path": "A path in a folder named for claude, run here or used with ssh or scp"
   },
   "fixes": {
     "ssh-scp-same-line": "scp で送るのと ssh で実行するのを 1 行につながない。送るものはスクリプトにまとめて scp だけの 1 行で送り、別の呼び出しで、そのスクリプトを起動する ssh の 1 行だけを実行する。",
     "ssh-chain": "ssh・scp を含む行で後ろにつないでよいのは、結果を見せるもの（echo $?、Write-Output $LASTEXITCODE など）だけ。いくつもの処理が要るなら、スクリプトに書いて scp で送り、ssh ではそのスクリプトを起動する 1 行だけを実行する。",
-    "claude-path": "Claude Code のフォルダ（scratchpad や ~/.claude）に置いた使い捨てのスクリプト・プログラム・鍵を、そこから実行したり ssh・scp で使ったりしない。スクリプトは一般化して、そのリポジトリの tools/ などのツールのフォルダか、dotfiles か skills の汎用のフォルダに置き、そこから実行する。"
+    "claude-path": "claude を含むパス {path} を使っている。claude を含まないディレクトリに置き換えて打ち直す。スクリプトなら使い捨てにせず、一般化して、そのリポジトリの tools/ などのツールのフォルダか、dotfiles か skills の汎用のフォルダに置き、そこから実行する。"
   },
   "ask_where_refused_when_only": ["T1021.004"],
   "prefixes": ["sudo", "env", "nice", "nohup", "time", "command", "exec", "if", "elseif", "then", "else", "elif", "while", "until", "do", "!", "."],
@@ -124,15 +124,16 @@
     {"technique": "ssh-chain", "scope": "line", "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
      "then_only": ["echo", "printf", "write-output", "write", "write-host", "$?", "$lastexitcode"],
      "remote_command_of": ["ssh", "plink"]},
-    {"technique": "claude-path", "scope": "line", "line": "claude[^\\\\/]*[\\\\/]",
+    {"technique": "claude-path", "scope": "line", "always_deny": true,
+     "line": "claude[^\\\\/\\s'\"]*[\\\\/]|[\\\\/:][^\\\\/\\s'\".]*claude[^\\\\/\\s'\".]*(\\s|'|\"|$)",
      "runs_path": "claude[^\\\\/\\s]*[\\\\/]",
+     "sent_path": "claude[^\\\\/\\s'\"]*[\\\\/]|[\\\\/:][^\\\\/\\s'\".]*claude[^\\\\/\\s'\".]*(\\s|'|\"|$)",
      "runnable": "\\.(exe|com|bat|cmd|ps1|psm1|sh|bash|py|js|mjs|cjs|ts|rb|pl|vbs|jar)$|[\\\\/][^\\\\/.\\s$,\\[\\]()]+$",
      "interpreters": ["bash", "sh", "zsh", "dash", "pwsh", "powershell", "python", "python3", "py", "node", "deno", "bun",
                       "ruby", "perl", "cscript", "wscript"],
      "script_flags": "^[-/](file|f)$", "stop_flags": "^[-/](c|command|m|ec|encodedcommand|p)$|^-[0-9alnpsw]*e$",
      "interpreter_value_flags": "^-(x|w|ex|ep|exec|executionpolicy|win|windowstyle|if|inputformat|of|outputformat|wd|workingdirectory|settingsfile|r|require)$",
-     "senders": ["scp", "ssh", "sftp", "rsync", "pscp", "plink"], "copiers": ["scp", "rsync", "pscp"],
-     "value_flags": "^-[bcDEeFIiJLlmOopPQRSWw]$",
+     "senders": ["scp", "ssh", "sftp", "rsync", "pscp", "plink"],
      "sourcers": [".", "source", "invoke-item", "ii"],
      "directory_changers": ["cd", "chdir", "pushd", "set-location", "sl", "push-location"]}
   ]
