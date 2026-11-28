@@ -314,9 +314,11 @@ def main():
         return
     decision = 'deny' if ('!deny', '') in found else mode(data.get('cwd') or os.getcwd())
     found = [f for f in found if f[0] != '!deny']
-    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
-                                             'permissionDecisionReason': reason(found, command, decision)}},
-                     ensure_ascii=False))
+    verdict = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
+                                                 'permissionDecisionReason': reason(found, command, decision)}},
+                         ensure_ascii=False)
+    # Bytes, not print: a console code page such as cp1252 cannot encode the Japanese reason.
+    sys.stdout.buffer.write(verdict.encode('utf-8') + b'\n')
 
 
 TABLE_RULES = load_table()

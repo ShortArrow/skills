@@ -413,6 +413,10 @@ It starts through `hooks/run-python.sh` with `--deny-without-python`,
 which takes python3 or python, whichever runs as Python 3,
 and refuses every call with its reason when neither does,
 since a guard that cannot start would otherwise let everything through.
+It writes its verdict to stdout as UTF-8 bytes rather than with `print`,
+because a Windows console set to a code page such as cp1252 cannot encode the Japanese reason,
+and the hook then raised and gave no verdict;
+the windows-latest runner showed it, where a machine set to UTF-8 did not.
 One fixed line, `echo attack-guard-canary`, is always refused,
 so a machine can see the hook is live without running anything a detector would flag.
 It is a plugin of its own so that a machine can keep it on whatever happens to the others,
@@ -513,6 +517,19 @@ run `npm ci` once per clone and again after `package-lock.json` changes,
 or `tests/test_css_policy.py` fails asking for it.
 The layout check needs Node 22 or later and Chrome,
 and its tests are skipped without them.
+
+`.github/workflows/tests.yml` runs the third on ubuntu-latest and windows-latest
+for every pull request and every push to main,
+after `npm ci` for stylelint,
+so a test that passes only on the machine it was written on shows before the merge.
+The hooks run on both systems, through Git Bash on Windows,
+and a test that needs a tool is given it on the PATH it builds rather than borrowing the runner's.
+The token can only read the repository,
+the checkout keeps no credentials,
+and each action is pinned to a commit with its release tag beside it,
+so an action's tag moving to new code does not change what runs here.
+A test that only one system can run, such as one whose stand-in program is a Windows batch file,
+is skipped on the other with the reason.
 
 Enable this repository's git hooks once per clone:
 
