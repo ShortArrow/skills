@@ -431,6 +431,12 @@ It writes its verdict to stdout as UTF-8 bytes rather than with `print`,
 because a Windows console set to a code page such as cp1252 cannot encode the Japanese reason,
 and the hook then raised and gave no verdict;
 the windows-latest runner showed it, where a machine set to UTF-8 did not.
+Two tools measure a change before it is committed.
+`tools/attack-guard-replay.py` replays the matcher over the Bash and PowerShell calls recorded on the machine,
+counts each id and verdict, and with `--against` a copy of the hooks folder from before the change,
+lists the ids each call gains or loses, with paths and hosts masked and no project names.
+`tools/bench-hook-startup.py` times one call the way Claude Code starts the hook,
+since that cost comes before every Bash and PowerShell call.
 One fixed line, `echo attack-guard-canary`, is always refused,
 so a machine can see the hook is live without running anything a detector would flag.
 It is a plugin of its own so that a machine can keep it on whatever happens to the others,
