@@ -9,4 +9,4 @@
 # the excuse cannot outlive what it excused. A path would be a permanent hole.
 # Once the commit is pushed the entry is spent, and every refusal lists the spent
 # ones so they can be deleted.
-ab115e17f7f79af57c71529614b344846e04d3eb  changes how hooks/docs-follow.py joins a Windows push target when told the host is Windows, which no reader sees; the next commit documents the workflow that found it in docs/CONTRIBUTING.md
+9879496dca3ff5c1b9c9af0203b394e928ebba43  makes the commit check read each plugin's skills and hooks from its own source; the next commit documents the folder layout it checks in docs/CONTRIBUTING.md
