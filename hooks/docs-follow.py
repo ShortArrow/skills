@@ -26,6 +26,7 @@ A branch with no upstream is judged by the commits no remote has yet, and
 not a lock on the user.
 """
 import json
+import ntpath
 import os
 import re
 import shlex
@@ -150,11 +151,13 @@ def _simple_commands(command):
 
 
 def _move(base, arg, windows):
-    """Where `arg` leads from `base`; a Git Bash `/v/...` is drive V: on Windows."""
+    """Where `arg` leads from `base`; a Git Bash `/v/...` is drive V: on Windows, and Windows
+    paths are joined by Windows' rules whichever system reads them."""
     arg = os.path.expanduser(arg)
     if windows:
         arg = DRIVE.sub(lambda m: m.group(1).upper() + ':', arg)
-    return os.path.normpath(os.path.join(base, arg))
+    paths = ntpath if windows else os.path
+    return paths.normpath(paths.join(base, arg))
 
 
 def push_target(command, cwd, windows=os.name == 'nt'):
