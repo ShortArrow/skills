@@ -21,7 +21,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 MARKETPLACE = os.path.join(ROOT, '.claude-plugin', 'marketplace.json')
 GIT_BASH = os.path.join(os.environ.get('ProgramFiles', 'C:/Program Files'), 'Git', 'bin', 'bash.exe')
 REAL = sys.executable.replace('\\', '/')
-TOOLS = ('cat', 'grep', 'tr', 'head', 'dirname')
+TOOLS = ('bash', 'cat', 'grep', 'tr', 'head', 'dirname', 'basename')
 CASES = {
     'python3 only': {'python3': 'real'},
     'python only': {'python': 'real'},

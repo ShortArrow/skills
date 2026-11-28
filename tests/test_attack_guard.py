@@ -212,6 +212,16 @@ def test_the_reason_hands_the_command_to_the_user(tmp_path):
     assert 'MITRE ATT&CK' in reason and 'ユーザー' in reason and f'ssh {H} uptime' in reason
 
 
+def test_the_verdict_is_written_as_utf8_whatever_the_console_encoding(tmp_path):
+    """On a Windows set to a code page such as cp1252, print could not write the Japanese reason,
+    the hook raised, and the call went through with no verdict."""
+    env = isolated(tmp_path, ATTACK_GUARD='deny', PYTHONIOENCODING='cp1252')
+    payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': f'ssh {H} uptime'}}).encode('utf-8')
+    proc = subprocess.run([sys.executable, SCRIPT], input=payload, capture_output=True, env=env)
+    assert proc.returncode == 0, proc.stderr.decode('utf-8', 'replace')
+    assert json.loads(proc.stdout.decode('utf-8'))['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
 # Where it is refused and where it is asked about.
 
 def test_ask_mode_asks(tmp_path):
