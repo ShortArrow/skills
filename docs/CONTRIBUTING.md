@@ -443,8 +443,12 @@ and ssh runs it on one line.
 `ssh-chain` a line with either where something other than a result follows the first command,
 on the same line, on the next line of the same call, or inside the command ssh hands the remote shell.
 What may follow is the rule's `then_only` list in the table
-(`echo $?`, `Write-Output $LASTEXITCODE`, and a filter that shows part of the output: grep, rg, head, tail and the like),
+(`echo $?`, `Write-Output $LASTEXITCODE`, a filter that shows part of the output: grep, rg, head, tail and the like,
+and one that only shapes it: sort, wc, cut, tr, jq, column, `Out-String`, `Format-Table`, `Measure-Object`, `ConvertFrom-Json`),
 so the list changes without touching the script.
+uniq is left out because it writes to a second file argument,
+and the rule's `then_only_refused_arguments` refuses sort's `-o`, which writes a file,
+per command so that grep's `-o` stays a shown result.
 A braced variable such as `${HOME}` or `${env:TEMP}` stays inside its word,
 so it neither splits a command nor hides the ssh after it.
 Both ids are refused on every machine,

@@ -283,7 +283,8 @@ def test_the_table_is_portable(tmp_path):
         assert rule['technique'] in table['techniques'], rule
         if rule.get('scope') == 'line':
             assert 'any_command' in rule or 'line' in rule, ('a reader that skips newer keys would match every line', rule)
-        patterns += rule.get('arguments', []) + rule.get('flag_then_value', []) + rule.get('then_only_refused_arguments', [])
+        patterns += rule.get('arguments', []) + rule.get('flag_then_value', [])
+        patterns += [p for listed in rule.get('then_only_refused_arguments', {}).values() for p in listed]
         patterns += [rule[k] for k in ('first_argument', 'not_first_argument', 'stop_at', 'line', 'runs_path', 'runnable',
                                        'script_flags', 'stop_flags', 'interpreter_value_flags', 'value_flags') if k in rule]
     for p in patterns:
@@ -332,8 +333,8 @@ CHAIN_MATCH = [
     ('PowerShell', f'scp run.ps1 {H}:C:/tmp/; ssh {H} {P}', 'ssh-scp-same-line'),
     ('Bash', f'scp run.sh {H}:/tmp/\nssh {H} {S}', 'ssh-scp-same-line'),
     ('Bash', f'ssh {H} uptime && ssh {H} df', 'ssh-chain'),
-    ('Bash', f'ssh {H} make | sort', 'ssh-chain'),
-    ('Bash', f'ssh {H} make 2>&1 | sort', 'ssh-chain'),
+    ('Bash', f'ssh {H} make | sed -n 1p', 'ssh-chain'),
+    ('Bash', f'ssh {H} make 2>&1 | sed -n 1p', 'ssh-chain'),
     ('Bash', f'cd build && scp out.tar {H}:/tmp/', 'ssh-chain'),
     ('Bash', f'ssh {H} {S}; echo $?; ls', 'ssh-chain'),
     ('Bash', f'ssh {H} {S}\nrm run.sh', 'ssh-chain'),
@@ -416,7 +417,7 @@ AGREED = [
 
 STILL_REFUSED = [
     ('Bash', f'scp run.sh {H}:/tmp/ && ssh {H} {S}'),
-    ('Bash', f'ssh {H} make | sort'),
+    ('Bash', f'ssh {H} make | sed -n 1p'),
     ('Bash', f'ssh -L 8080:localhost:80 {H}'),
     ('Bash', 'cat ~/.ssh/id_ed25519'),
     ('Bash', f'nmap {H}'),

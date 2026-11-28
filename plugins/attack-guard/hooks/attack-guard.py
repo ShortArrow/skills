@@ -37,8 +37,9 @@ other hooks may read as well. Its semantics:
                          has its name in the list (a command after && or || counts, and so does
                          one on the next line or inside $( ), a double-quoted one included),
                          writes no file with > (a stream such as >&2, /dev/null or $null is
-                         fine), and has no argument a "then_only_refused_arguments" regex finds
-                         (rg --pre, which starts a program);
+                         fine), and has no argument that "then_only_refused_arguments", a map
+                         from a command to its regexes matched case-sensitively, finds for it
+                         (rg --pre starts a program; sort -o writes a file);
       remote_command_of  for a command named here, the arguments it hands the remote shell are
                          read the same way, so ssh host "a && b" is a and b;
       runs_path          some simple command runs or sends a path this regex finds, after the
@@ -433,11 +434,12 @@ def only_results_follow(rule, parsed):
     """Whether every simple command after the first that runs something is one then_only lists,
     on this line and in what a command named in remote_command_of hands the remote shell."""
     running = [(name, arguments) for _, _, (name, _, arguments) in parsed if name]
-    refused = [re.compile(p, re.I) for p in rule.get('then_only_refused_arguments', [])]
+    refused = {name: [re.compile(p) for p in patterns]
+               for name, patterns in rule.get('then_only_refused_arguments', {}).items()}
 
     def shows_only(name, arguments):
         return (name in rule['then_only'] and not writes_a_file(arguments)
-                and not any(p.search(a) for p in refused for a in arguments))
+                and not any(p.search(a) for p in refused.get(name, []) for a in arguments))
 
     if not all(shows_only(name, arguments) for name, arguments in running[1:]):
         return False
