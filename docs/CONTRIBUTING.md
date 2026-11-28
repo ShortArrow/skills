@@ -413,6 +413,10 @@ It starts through `hooks/run-python.sh` with `--deny-without-python`,
 which takes python3 or python, whichever runs as Python 3,
 and refuses every call with its reason when neither does,
 since a guard that cannot start would otherwise let everything through.
+It writes its verdict to stdout as UTF-8 bytes rather than with `print`,
+because a Windows console set to a code page such as cp1252 cannot encode the Japanese reason,
+and the hook then raised and gave no verdict;
+the windows-latest runner showed it, where a machine set to UTF-8 did not.
 One fixed line, `echo attack-guard-canary`, is always refused,
 so a machine can see the hook is live without running anything a detector would flag.
 It is a plugin of its own so that a machine can keep it on whatever happens to the others,
