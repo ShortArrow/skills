@@ -98,9 +98,13 @@ def test_a_missing_script_is_refused(tmp_path):
 
 
 def test_no_python_is_refused(tmp_path):
-    empty = tmp_path / 'bin'
-    empty.mkdir()
-    assert_refused_as_broken(*run(plugin_copy(tmp_path), json.dumps(HARMLESS), path=str(empty)))
+    """A PATH with the shell and the tools the launcher uses, and no Python; Git Bash finds its own."""
+    bare = tmp_path / 'bin'
+    bare.mkdir()
+    if os.name != 'nt':
+        for tool in ('bash', 'basename', 'dirname'):
+            os.symlink(shutil.which(tool), bare / tool)
+    assert_refused_as_broken(*run(plugin_copy(tmp_path), json.dumps(HARMLESS), path=str(bare)))
 
 
 def test_a_failure_the_scripts_cannot_report_blocks_too():
