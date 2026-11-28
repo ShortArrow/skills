@@ -31,9 +31,13 @@
     "canary": "attack-guard canary: a harmless fixed line that shows the hook is live",
     "ssh-scp-same-line": "Agreed ssh and scp form: sending and running are separate lines",
     "ssh-chain": "Agreed ssh and scp form: only a command that shows a result may follow",
-    "claude-path": "A path in a folder named for claude, run here or used with ssh or scp"
+    "claude-path": "A path in a folder named for claude, run here or used with ssh or scp",
+    "ssh-local-command": "Agreed ssh and scp form: no option that starts a program on this machine",
+    "ssh-stdin": "Agreed ssh and scp form: no steps fed to ssh on stdin"
   },
   "fixes": {
+    "ssh-local-command": "ssh・scp の指定（ProxyCommand、LocalCommand、KnownHostsCommand、scp の -S）で手元のプログラムを動かさない。踏み台を通すなら -J（ProxyJump）を使い、手元で要る処理は別の 1 行で実行する。",
+    "ssh-stdin": "ssh に標準入力（<、<<、<<<）で処理を流し込まない。処理はスクリプトにして scp で送り、ssh ではそのスクリプトを起動する 1 行だけを実行する。",
     "ssh-scp-same-line": "scp で送るのと ssh で実行するのを 1 行につながない。送るものはスクリプトにまとめて scp だけの 1 行で送り、別の呼び出しで、そのスクリプトを起動する ssh の 1 行だけを実行する。",
     "ssh-chain": "ssh・scp を含む行で後ろにつないでよいのは、結果を見せるもの（echo $?、Write-Output $LASTEXITCODE など）だけ。いくつもの処理が要るなら、スクリプトに書いて scp で送り、ssh ではそのスクリプトを起動する 1 行だけを実行する。",
     "claude-path": "claude を含むパス {path} を使っている。claude を含まないディレクトリに置き換えて打ち直す。スクリプトなら使い捨てにせず、一般化して、そのリポジトリの tools/ などのツールのフォルダか、dotfiles か skills の汎用のフォルダに置き、そこから実行する。"
@@ -53,6 +57,11 @@
     {"technique": "T1572", "commands": ["ssh", "plink"], "case_sensitive": true,
      "arguments": ["^-[46AaCfGgKkMNnqsTtVvXxYy]*[LRDW]"]},
     {"technique": "T1021.004", "commands": ["ssh", "plink", "scp", "sftp", "pscp"]},
+    {"technique": "ssh-local-command", "commands": ["ssh", "scp", "sftp"], "always_deny": true,
+     "arguments": ["^(-o)?(proxycommand|localcommand|knownhostscommand)(=|\\s|$)"]},
+    {"technique": "ssh-local-command", "commands": ["scp"], "always_deny": true, "case_sensitive": true,
+     "arguments": ["^-S"]},
+    {"technique": "ssh-stdin", "commands": ["ssh", "plink"], "always_deny": true, "arguments": ["^<"]},
     {"technique": "T1021.002", "commands": ["psexec", "psexec64", "paexec"]},
     {"technique": "T1021.006", "commands": ["enter-pssession", "etsn", "new-pssession", "nsn", "winrs", "winrm"]},
     {"technique": "T1021.006", "commands": ["invoke-command", "icm"],
@@ -124,6 +133,7 @@
     {"technique": "ssh-chain", "scope": "line", "always_deny": true, "any_command": ["ssh", "plink", "scp", "pscp", "sftp"],
      "then_only": ["echo", "printf", "write-output", "write", "write-host", "$?", "$lastexitcode",
                    "grep", "rg", "findstr", "select-string", "sls", "head", "tail", "select-object", "select"],
+     "then_only_refused_arguments": ["^--pre(=|$)"],
      "remote_command_of": ["ssh", "plink"]},
     {"technique": "claude-path", "scope": "line", "always_deny": true,
      "line": "claude[^\\\\/\\s'\"]*[\\\\/]|[\\\\/:][^\\\\/\\s'\".]*claude[^\\\\/\\s'\".]*(\\s|'|\"|$)",

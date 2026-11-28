@@ -456,6 +456,15 @@ any other id on the line still decides first:
 a claude path, a tunnel (T1572), a key read (T1552.004) and the rest.
 The table's `pass_when_only` lists the ids that pass alone,
 and `ATTACK_GUARD=deny` refuses them as well.
+A line passes only when nothing else on it runs:
+a `$( )` or backtick inside double quotes is read as a command,
+a shown result that writes a file with `>` is no longer only shown,
+and `rg --pre`, which starts a program, is refused by the rule's `then_only_refused_arguments`.
+`ssh-local-command` refuses the ssh and scp options that start a program on this machine
+(`ProxyCommand`, `LocalCommand`, `KnownHostsCommand`, scp's `-S`), pointing to `-J` for a jump host,
+and `ssh-stdin` refuses steps fed to ssh with `<`, `<<` or `<<<`,
+both on every machine with their fix.
+A config file named with `-F`, which can carry the same options, is not read.
 Each line rule names `any_command` or `line`,
 so a reader that skips the keys version 2 added matches every ssh or scp line rather than every line.
 

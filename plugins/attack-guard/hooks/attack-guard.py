@@ -35,7 +35,10 @@ other hooks may read as well. Its semantics:
       commands_from_each some simple command's name is in each of the lists;
       then_only          of the simple commands that run something, every one after the first
                          has its name in the list (a command after && or || counts, and so does
-                         one on the next line or inside $( ));
+                         one on the next line or inside $( ), a double-quoted one included),
+                         writes no file with > (a stream such as >&2, /dev/null or $null is
+                         fine), and has no argument a "then_only_refused_arguments" regex finds
+                         (rg --pre, which starts a program);
       remote_command_of  for a command named here, the arguments it hands the remote shell are
                          read the same way, so ssh host "a && b" is a and b;
       runs_path          some simple command runs or sends a path this regex finds, after the
@@ -95,9 +98,11 @@ def commands(text, powershell):
     """(operators before it, words) for each simple command in text, as the shell would split them.
 
     The operators are every one met since the previous simple command, in order: && and ||
-    as two characters, and ;, |, &, a newline, (, ), {, }, a bash backtick or $( as one."""
+    as two characters, and ;, |, &, a newline, (, ), {, }, a bash backtick or $( as one.
+    A $( ) or bash backtick inside a double-quoted string runs too, so its commands follow the
+    one the string belongs to, after a $(. A heredoc leaves the word << where it began."""
     escape = '`' if powershell else '\\'
-    found, words, word, heredocs = [], [], [], []
+    found, words, word, heredocs, substituted = [], [], [], [], []
     state = {'ops': []}
     i, n = 0, len(text)
 
@@ -112,6 +117,9 @@ def commands(text, powershell):
             found.append((tuple(state['ops']), list(words)))
             words.clear()
             state['ops'] = []
+        for inner in substituted:
+            found.extend((('$(',) + ops, inner_words) for ops, inner_words in commands(inner, powershell))
+        substituted.clear()
         if op:
             state['ops'].append(op)
 
@@ -131,6 +139,7 @@ def commands(text, powershell):
             while j < n and text[j] != '"':
                 j += 2 if text[j] == escape else 1
             word.append(text[i + 1:j])
+            substituted.extend(substitutions(text[i + 1:j], powershell))
             i = j + 1
         elif powershell and text.startswith(("@'", '@"'), i):
             close = text.find('\n' + text[i + 1] + '@', i + 2)
@@ -143,6 +152,7 @@ def commands(text, powershell):
             m = re.compile(r'<<(-?)\s*([\'"]?)([^\s\'";|&<>()]+)\2').match(text, i)
             if m:
                 heredocs.append((m.group(3), m.group(1) == '-'))
+                words.append('<<')
                 i = m.end()
             else:
                 i += 2
@@ -181,6 +191,30 @@ def commands(text, powershell):
             word.append(c)
             i += 1
     end_command('')
+    return found
+
+
+def substitutions(quoted, powershell):
+    """The command lines a double-quoted string runs: each $( ) in it, and in bash each backtick pair."""
+    escape = '`' if powershell else '\\'
+    found, k, n = [], 0, len(quoted)
+    while k < n:
+        if quoted[k] == escape:
+            k += 2
+        elif quoted.startswith('$(', k):
+            depth, m = 1, k + 2
+            while m < n and depth:
+                depth += {'(': 1, ')': -1}.get(quoted[m], 0)
+                m += 1
+            found.append(quoted[k + 2:m - 1] if depth == 0 else quoted[k + 2:])
+            k = m
+        elif quoted[k] == '`' and not powershell:
+            close = quoted.find('`', k + 1)
+            close = n if close < 0 else close
+            found.append(quoted[k + 1:close])
+            k = close + 1
+        else:
+            k += 1
     return found
 
 
@@ -372,18 +406,40 @@ def interpreter_script(rule, arguments):
             skip = False
         elif rule['_stop_flags'].search(a):
             return None
-        elif rule['_interpreter_value_flags'].search(a):
+        elif rule['_interpreter_value_flags'].search(a) or a == '<':
             skip = True
-        elif not a.startswith('-'):
+        elif not a.startswith(('-', '<')):
             return a
     return None
+
+
+REDIRECT_OUT = re.compile(r'^(\d|\*|&)?>>?(.*)$')
+DISCARD = ('/dev/null', '$null', 'nul')
+
+
+def writes_a_file(arguments):
+    """Whether a > redirect among the arguments writes a file: not a stream (>&2) or a discard (/dev/null, $null)."""
+    for i, a in enumerate(arguments):
+        m = REDIRECT_OUT.match(a)
+        if not m:
+            continue
+        target = m.group(2) or (arguments[i + 1] if i + 1 < len(arguments) else '')
+        if target and not target.startswith('&') and target.lower() not in DISCARD:
+            return True
+    return False
 
 
 def only_results_follow(rule, parsed):
     """Whether every simple command after the first that runs something is one then_only lists,
     on this line and in what a command named in remote_command_of hands the remote shell."""
     running = [(name, arguments) for _, _, (name, _, arguments) in parsed if name]
-    if any(name not in rule['then_only'] for name, _ in running[1:]):
+    refused = [re.compile(p, re.I) for p in rule.get('then_only_refused_arguments', [])]
+
+    def shows_only(name, arguments):
+        return (name in rule['then_only'] and not writes_a_file(arguments)
+                and not any(p.search(a) for p in refused for a in arguments))
+
+    if not all(shows_only(name, arguments) for name, arguments in running[1:]):
         return False
     for name, arguments in running:
         if name in rule.get('remote_command_of', []):
