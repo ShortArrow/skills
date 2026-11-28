@@ -291,9 +291,11 @@ def test_the_table_is_portable(tmp_path):
         assert not any(t in p for t in ('(?=', '(?!', '(?<', '\1', '\2')), p
 
 
-def test_unreadable_input_passes():
+def test_unreadable_input_is_refused():
+    """The guard cannot check what it cannot read; tests/test_attack_guard_failure_modes.py has every other way it breaks."""
     proc = subprocess.run([sys.executable, SCRIPT], input=b'ssh not json', capture_output=True)
-    assert proc.returncode == 0 and not proc.stdout.strip()
+    verdict = json.loads(proc.stdout.decode('utf-8'))['hookSpecificOutput']
+    assert proc.returncode == 0 and verdict['permissionDecision'] == 'deny'
 
 
 def shell():
@@ -314,7 +316,7 @@ def test_the_marketplace_wires_it_on_both_shells_and_the_command_decides(tmp_pat
     env = isolated(tmp_path, ATTACK_GUARD='deny', CLAUDE_PLUGIN_ROOT=os.path.abspath(os.path.join(ROOT, 'plugins', 'attack-guard')).replace('\\', '/'))
     for matcher, hook in wired:
         assert 'if' not in hook, 'a technique can start anywhere in a line, so no if filter can select it'
-        assert hook['command'].endswith('|| true')
+        assert hook.get('onFailure') == 'block' and not hook['command'].endswith('|| true')
         assert run(matcher, f'ssh {H} uptime', env, argv=[shell(), '-c', hook['command']])['permissionDecision'] == 'deny'
         assert run(matcher, 'git status', env, argv=[shell(), '-c', hook['command']]) is None
 

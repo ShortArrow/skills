@@ -80,7 +80,9 @@ Whether a match is refused or asked about is the machine's, never the repository
   followed only by a command that shows a result) passes with no verdict; any other id on
   the line, or an always_deny one, still decides. ATTACK_GUARD=deny refuses it as well.
 
-Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow.
+Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow. When the
+guard cannot check the call (the input does not read, the table does not load, matching
+raises), it refuses with a reason that says the guard is broken and how the user takes it out.
 """
 import fnmatch
 import json
@@ -566,12 +568,22 @@ def reason(found, command, decision):
     return head + '実行してよいか、ユーザーに確かめる。'
 
 
-def main():
-    try:
-        data = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
-        tool, command = data.get('tool_name', ''), data['tool_input']['command']
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return
+def verdict(decision, why):
+    text = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
+                                              'permissionDecisionReason': why}}, ensure_ascii=False)
+    # Bytes, not print: a console code page such as cp1252 cannot encode the Japanese reason.
+    sys.stdout.buffer.write(text.encode('utf-8') + b'\n')
+
+
+def refuse_as_broken(what):
+    """Refuses the call because the guard cannot check it; the same words as run-python.sh's."""
+    verdict('deny', f'attack-guard 自体が壊れていて、このコマンドを確かめられない（{what}）。確かめずに通すことはしない。'
+                    'ユーザーに伝えて、直すか外してもらう。外すには、ユーザーが自分の端末で '
+                    '! claude plugin disable attack-guard@shortarrow-skills を打ち、/reload-plugins で読み直す。')
+
+
+def decide(data):
+    tool, command = data.get('tool_name', ''), data['tool_input']['command']
     found = matches(tool, command)
     if not found:
         return
@@ -580,14 +592,30 @@ def main():
     if not refused and passes_alone(found):
         return
     decision = 'deny' if refused else mode(data.get('cwd') or os.getcwd())
-    verdict = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
-                                                 'permissionDecisionReason': reason(found, command, decision)}},
-                         ensure_ascii=False)
-    # Bytes, not print: a console code page such as cp1252 cannot encode the Japanese reason.
-    sys.stdout.buffer.write(verdict.encode('utf-8') + b'\n')
+    verdict(decision, reason(found, command, decision))
 
 
-TABLE_RULES = load_table()
+def main():
+    """A guard that cannot check a call refuses it: unreadable input, a table that did not load
+    and an exception while matching each end in a deny that says so."""
+    try:
+        data = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
+    except ValueError:
+        return refuse_as_broken('フックの入力を JSON として読めない')
+    if not isinstance(data, dict) or not isinstance((data.get('tool_input') or {}).get('command'), str):
+        return refuse_as_broken('フックの入力に tool_input.command がない')
+    if TABLE_RULES is None:
+        return refuse_as_broken(f'表 attack-techniques.json を読み込めない：{TABLE_ERROR}')
+    try:
+        decide(data)
+    except Exception as error:
+        refuse_as_broken(f'判定の途中で {type(error).__name__} が出た')
+
+
+try:
+    TABLE_RULES, TABLE_ERROR = load_table(), None
+except (OSError, ValueError, KeyError, TypeError, re.error) as error:
+    TABLE_RULES, TABLE_ERROR = None, type(error).__name__
 
 if __name__ == '__main__':
     main()

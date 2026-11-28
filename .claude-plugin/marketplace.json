@@ -334,9 +334,10 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" --deny-without-python \"${CLAUDE_PLUGIN_ROOT}/hooks/attack-guard.py\" || true",
+                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" --refuse-when-broken \"${CLAUDE_PLUGIN_ROOT}/hooks/attack-guard.py\"",
                 "shell": "bash",
                 "timeout": 10,
+                "onFailure": "block",
                 "statusMessage": "Checking for a command shaped like an ATT&CK technique"
               }
             ]
@@ -346,9 +347,10 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" --deny-without-python \"${CLAUDE_PLUGIN_ROOT}/hooks/attack-guard.py\" || true",
+                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" --refuse-when-broken \"${CLAUDE_PLUGIN_ROOT}/hooks/attack-guard.py\"",
                 "shell": "bash",
                 "timeout": 10,
+                "onFailure": "block",
                 "statusMessage": "Checking for a command shaped like an ATT&CK technique"
               }
             ]

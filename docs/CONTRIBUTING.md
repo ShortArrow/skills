@@ -411,10 +411,22 @@ Whether a match is refused or asked about belongs to the machine and is never wr
 `ATTACK_GUARD=deny` or `ask` decides,
 and otherwise `~/.claude/attack-guard.json` refuses on the host names and remote URLs its globs list,
 and asks everywhere else.
-It starts through `hooks/run-python.sh` with `--deny-without-python`,
+A broken guard refuses the call:
+Claude Code reads a hook's exit 0 with no output, and any exit other than 0 or 2, as no decision,
+so a guard that broke quietly would let everything through.
+It starts through `hooks/run-python.sh` with `--refuse-when-broken`,
 which takes python3 or python, whichever runs as Python 3,
-and refuses every call with its reason when neither does,
-since a guard that cannot start would otherwise let everything through.
+and refuses with a reason when neither runs, when the script is missing,
+or when the script ends with a status other than 0;
+the script refuses input it cannot read, a table that did not load and an exception while matching.
+Its two commands carry `"onFailure": "block"` and no `|| true`,
+so a timeout or a shell that does not start blocks the call as well.
+The reason says the guard is broken and that the user takes it out with
+`! claude plugin disable attack-guard@shortarrow-skills` and `/reload-plugins`;
+the `!` runs it in the user's own shell, which no PreToolUse hook sees.
+The cost is that while the plugin's cache lags a marketplace update and lacks the script,
+every Bash and PowerShell call is refused, until `claude plugin update` catches it up.
+`tests/test_attack_guard_failure_modes.py` breaks the plugin each of these ways.
 It writes its verdict to stdout as UTF-8 bytes rather than with `print`,
 because a Windows console set to a code page such as cp1252 cannot encode the Japanese reason,
 and the hook then raised and gave no verdict;
@@ -505,7 +517,7 @@ so `S=<scratchpad>; python $S/x.py` matches.
 The rule's lists (`interpreters`, `senders`, `sourcers` and the rest) are in the table,
 and its `line` key keeps a reader that skips the keys version 3 added to lines that name such a folder.
 
-Every script hook command ends in `|| true` and runs in bash.
+Every script hook command runs in bash and ends in `|| true`, except attack-guard's, which blocks when it fails.
 A Python hook starts through `hooks/run-python.sh`,
 which takes python3 or python, whichever runs as Python 3:
 a Linux machine may have python3 alone,
