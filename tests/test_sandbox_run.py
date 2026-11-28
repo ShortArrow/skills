@@ -50,6 +50,7 @@ def test_an_empty_wsb_list_with_no_process_is_a_free_slot(tmp_path):
     assert out == 'False'
 
 
+@pytest.mark.skipif(os.name != 'nt', reason='the stand-in wsb answers through a .cmd batch file, which only Windows runs')
 def test_cleanup_stops_only_environments_that_appeared_after_the_launch(tmp_path):
     log = tmp_path / 'stopped.txt'
     wsb = ('@if "%1"=="list" echo {"WindowsSandboxEnvironments": [{"Id": "old"}, {"Id": "new"}]}\r\n'
