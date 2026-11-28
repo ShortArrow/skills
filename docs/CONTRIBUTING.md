@@ -514,6 +514,19 @@ or `tests/test_css_policy.py` fails asking for it.
 The layout check needs Node 22 or later and Chrome,
 and its tests are skipped without them.
 
+`.github/workflows/tests.yml` runs the third on ubuntu-latest and windows-latest
+for every pull request and every push to main,
+after `npm ci` for stylelint,
+so a test that passes only on the machine it was written on shows before the merge.
+The hooks run on both systems, through Git Bash on Windows,
+and a test that needs a tool is given it on the PATH it builds rather than borrowing the runner's.
+The token can only read the repository,
+the checkout keeps no credentials,
+and each action is pinned to a commit with its release tag beside it,
+so an action's tag moving to new code does not change what runs here.
+A test that only one system can run, such as one whose stand-in program is a Windows batch file,
+is skipped on the other with the reason.
+
 Enable this repository's git hooks once per clone:
 
 ```bash
