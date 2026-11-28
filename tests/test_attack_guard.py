@@ -633,6 +633,11 @@ SSH_FORM_GAPS = [
     ('Bash', f'ssh {H} bash < steps.sh', 'ssh-stdin'),
     ('Bash', f'ssh {H} bash <steps.sh', 'ssh-stdin'),
     ('Bash', f"ssh {H} bash <<< 'cd /srv; make'", 'ssh-stdin'),
+    # A shown result that names a file to write is not only shown.
+    ('Bash', f'ssh {H} cat /var/log/app.log | sort -o sorted.txt', 'ssh-chain'),
+    ('Bash', f'ssh {H} cat /var/log/app.log | sort -ro sorted.txt', 'ssh-chain'),
+    ('Bash', f'ssh {H} cat /var/log/app.log | sort --output=sorted.txt', 'ssh-chain'),
+    ('Bash', f'ssh {H} cat /var/log/app.log | uniq - counts.txt', 'ssh-chain'),
 ]
 
 SSH_FORM_STILL_PASSES = [
@@ -645,6 +650,21 @@ SSH_FORM_STILL_PASSES = [
     ('Bash', f'ssh -o ConnectTimeout=5 -o BatchMode=yes {H} uptime'),
     ('Bash', f'scp -P 2222 run.ps1 {H}:/tmp/'),
     ('Bash', f'ssh {H} uptime | rg -n load'),
+    # Filters and formatters that only shape what ssh printed.
+    ('Bash', f'ssh {H} cat /var/log/app.log | sort'),
+    ('Bash', f'ssh {H} cat /var/log/app.log | sort -t, -k2 -n | head -5'),
+    ('Bash', f'ssh {H} ls /srv | wc -l'),
+    ('Bash', f'ssh {H} cat /etc/os-release | cut -d= -f2'),
+    ('Bash', f"ssh {H} cat /etc/hosts | tr -d '\\r'"),
+    ('Bash', f'ssh {H} cat /srv/state.json | jq .version'),
+    ('Bash', f'ssh {H} df -h | column -t'),
+    ('Bash', f'ssh {H} cat /var/log/app.log | grep -o ERROR'),
+    ('PowerShell', f'ssh {H} uptime | Out-String'),
+    ('PowerShell', f'ssh {H} Get-Service | Format-Table -AutoSize'),
+    ('PowerShell', f'ssh {H} Get-Service | ft Name, Status'),
+    ('PowerShell', f'ssh {H} Get-Service | Format-List'),
+    ('PowerShell', f'ssh {H} Get-ChildItem | Measure-Object'),
+    ('PowerShell', f'ssh {H} type state.json | ConvertFrom-Json'),
 ]
 
 
