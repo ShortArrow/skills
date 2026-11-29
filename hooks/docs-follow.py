@@ -12,7 +12,9 @@ A surface is code or configuration a reader depends on. A document is a living
 document that can follow one: a README, a skill, anything under docs/. A record
 (CHANGELOG, release notes) is frozen when written, so touching one never
 satisfies the gate. Tests and fixtures are neither: they follow the code by
-being run, not by being read.
+being run, not by being read. A test is one under a folder named tests, test,
+__tests__ or spec at any depth, or one named the way a test runner finds it, so
+a commit that adds only a test passes wherever the repository keeps its tests.
 
 Staleness is judged from commits rather than mtime, after i18n-parity: a
 checkout does not preserve modification times, so an mtime comparison passes on
@@ -21,8 +23,9 @@ as a full commit sha in docs-follow-exceptions.txt, never as a path — a path
 would be a permanent hole, while a sha stops matching as soon as the next commit
 touches the file.
 
-A branch with no upstream is judged by the commits no remote has yet, and
-`git -C <dir> push` by <dir>. An unreadable repository lets the call through. The gate is a check on the agent,
+A push is judged by what it sends: the source side of each refspec it names,
+or the branch checked out when it names none. A branch with no upstream is
+judged by the commits no remote has yet, and `git -C <dir> push` by <dir>. An unreadable repository lets the call through. The gate is a check on the agent,
 not a lock on the user.
 """
 import json
@@ -40,6 +43,8 @@ SURFACE = ('hooks/', 'scripts/', '.claude-plugin/')
 DOCUMENT = ('readme', 'docs/')
 RECORDS = ('changelog.md', 'release-notes.md')
 EXCEPTIONS = 'hooks/docs-follow-exceptions.txt'
+TEST_FOLDERS = {'tests', 'test', '__tests__', 'spec'}
+TEST_NAME = re.compile(r'^(test_.+\.py|.+_test\.(py|go)|conftest\.py|.+\.(test|spec)\.(js|mjs|cjs|ts)|.+\.tests\.ps1)$')
 
 REASON = (
     'Not yet: {count} outgoing commit(s) change a surface with no living document following in the '
@@ -64,6 +69,8 @@ def classify(path):
         return 'record'
     if p.startswith('tests/') or p == EXCEPTIONS:
         return None
+    if not p.endswith('.md') and is_test(p):
+        return None
     if p.startswith(SURFACE):
         return 'surface'
     if p.startswith('skills/') and p.endswith('.md'):
@@ -73,6 +80,13 @@ def classify(path):
     if p.endswith(('.py', '.sh', '.ps1', '.json')):
         return 'surface'
     return None
+
+
+def is_test(path):
+    """A test or its fixture wherever the repository keeps it: under a folder named for
+    tests at any depth, or named the way a test runner finds it."""
+    *folders, name = path.split('/')
+    return bool(TEST_FOLDERS & set(folders)) or bool(TEST_NAME.match(name))
 
 
 def parse_exceptions(text):
@@ -167,6 +181,12 @@ def push_target(command, cwd, windows=os.name == 'nt'):
     move the push elsewhere, and the commits to read are that repository's. None
     when the line has no push or names a place this cannot follow (`cd -`).
     """
+    found = first_push(command, cwd, windows)
+    return found[0] if found else None
+
+
+def first_push(command, cwd, windows=os.name == 'nt'):
+    """(directory, words after `push`) for the first `git push` in `command`, or None."""
     here = os.path.normpath(cwd)
     for words in _simple_commands(command):
         while words and ASSIGNMENT.match(words[0]):
@@ -190,7 +210,7 @@ def push_target(command, cwd, windows=os.name == 'nt'):
                 if option == '-C':
                     where = _move(where, value, windows)
         if rest and rest[0] == 'push':
-            return where
+            return where, rest[1:]
     return None
 
 
@@ -201,12 +221,70 @@ def git(cwd, *args):
     return proc.stdout
 
 
-def outgoing(cwd):
+PUSH_VALUE_OPTIONS = ('--repo', '-o', '--push-option', '--receive-pack', '--exec')
+
+
+def pushed_sources(args):
+    """(remote, sources) for the words after `push`: the remote it names, and the
+    rev-list arguments for what it sends.
+
+    sources is None when no refspec is named, so the push sends the branch checked
+    out; it is empty when the push only deletes (`--delete`, `:branch`). A refspec is
+    judged by its source side, without a leading `+`."""
+    positional, every, deleting = [], None, False
+    words = list(args)
+    while words:
+        word = words.pop(0)
+        if word == '--':
+            positional += words
+            break
+        if word.startswith('-') and len(word) > 1:
+            name = word.split('=', 1)[0]
+            if name in ('--all', '--branches'):
+                every = '--branches'
+            elif name == '--mirror':
+                every = '--all'
+            elif name == '--tags' and not every:
+                every = '--tags'
+            elif name in ('-d', '--delete'):
+                deleting = True
+            elif '=' not in word and name in PUSH_VALUE_OPTIONS and words:
+                words.pop(0)
+            continue
+        positional.append(word)
+    remote, refspecs = (positional[0] if positional else None), positional[1:]
+    if deleting:
+        return remote, []
+    if every:
+        return remote, [every]
+    if not refspecs:
+        return remote, None
+    sources = []
+    for spec in refspecs:
+        source = spec.lstrip('+').split(':', 1)[0]
+        if '*' in source:
+            sources.append('--glob=' + (source if source.startswith('refs/') else 'refs/heads/' + source))
+        elif source:
+            sources.append(source)
+    return remote, sources
+
+
+def outgoing(cwd, args=()):
     """The commits a push would send, newest first, each with the paths it touched.
 
+    `args` are the words after `push`. A push that names a refspec sends its source,
+    whatever branch is checked out; one that names none sends the branch checked out.
     Without an upstream, as on a branch's first push, that is every commit no
     remote has yet. A commit any branch of the remote already has is not sent,
     so it is left out: a branch that merged main does not answer for main's commits."""
+    remote, sources = pushed_sources(args)
+    if sources is not None:
+        if not sources:
+            return []
+        known = git(cwd, 'remote').split()
+        exclude = f'--remotes={remote}' if remote in known else '--remotes'
+        shas = git(cwd, 'rev-list', *sources, '--not', exclude, '--').split()
+        return [{'sha': sha, 'paths': commit_paths(cwd, sha)} for sha in shas]
     try:
         upstream = git(cwd, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}').strip()
         branch = git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
@@ -267,10 +345,11 @@ def main():
         command = (payload.get('tool_input') or {}).get('command') or ''
         if not PUSH.search(command):
             return
-        cwd = push_target(command, payload.get('cwd') or os.getcwd())
-        if cwd is None:
+        found = first_push(command, payload.get('cwd') or os.getcwd())
+        if found is None:
             return
-        commits = outgoing(cwd)
+        cwd, args = found
+        commits = outgoing(cwd, args)
         excused = exceptions(cwd)
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
         return

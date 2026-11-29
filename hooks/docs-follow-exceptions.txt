@@ -10,3 +10,4 @@
 # Once the commit is pushed the entry is spent, and every refusal lists the spent
 # ones so they can be deleted.
 e0d4b0b23b09720915d781c8152fc07c4dd57a7d  only records which operators come before each simple command; the matches are the same on every recorded call, and the next feat commit documents the rules that use them in docs/CONTRIBUTING.md
+859c8fec1f61a9fd18de2872f21f0d8cfa788550  only lets push_target's search also return the words after push; the next commit documents what a push is judged by in skills/clean-docs/SKILL.md

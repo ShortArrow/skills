@@ -54,6 +54,21 @@ def test_classify():
           hook.classify('hooks/docs-follow-exceptions.txt'), None)
 
 
+def test_a_test_is_neither_wherever_it_lives():
+    """A commit that adds only a test, before the commit that implements and documents it,
+    must pass whatever folder the repository keeps its tests in."""
+    for path in ('.github/scripts/test_editorconfig_check.py', 'src/pkg/parser_test.py', 'src/conftest.py',
+                 'cmd/tool/main_test.go', 'crate/tests/fixtures/run.sh', 'crate/tests/data/case.json',
+                 'web/__tests__/menu.mjs', 'web/test/menu.js', 'web/spec/menu.json',
+                 'web/menu.test.ts', 'web/menu.spec.mjs', 'scripts/Invoke-Run.Tests.ps1'):
+        check(f'{path} is neither', hook.classify(path), None)
+    check('a script beside a test is still a surface', hook.classify('.github/scripts/editorconfig_check.py'), 'surface')
+    check('a hook is still a surface', hook.classify('hooks/attest.py'), 'surface')
+    check('a page under a spec folder is still a document', hook.classify('docs/spec/api.md'), 'document')
+    commit = {'sha': 'f' * 40, 'paths': ['.github/scripts/test_editorconfig_check.py']}
+    check('a test-only commit outside tests/ passes', hook.unfollowed([commit]), [])
+
+
 def test_records_are_never_required_to_follow():
     """clean-docs: a record freezes when written. Touching one does not satisfy the gate."""
     commit = {'sha': 'a' * 40, 'paths': ['hooks/verify-reports.py', 'CHANGELOG.md']}
@@ -315,6 +330,33 @@ def test_git_dash_c_names_the_repository_judged():
         check('the -C directory is judged', _decision('git -C clone push -u origin feat', base), 'deny')
         check('a quoted -C directory is judged',
               _decision('git -C "clone" push -u origin feat', base), 'deny')
+
+
+def test_the_branch_named_in_the_push_is_the_one_judged():
+    """`git push origin <branch>` sends <branch>, not the branch checked out: an unsent
+    commit on the open branch does not stop a push of another, and one on the named
+    branch stops it from wherever it is pushed."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as base:
+        clone = _repo_with_a_bare_surface_commit_on_a_new_branch(base)
+        check('pushing main past an unsent surface commit on the open branch passes',
+              _decision('git push origin main', clone), None)
+        check('the same with -u and an explicit destination passes',
+              _decision('git push -u origin main:refs/heads/main', clone), None)
+        subprocess.run(['git', 'switch', '-q', 'main'], cwd=clone, check=True, capture_output=True)
+        check('pushing feat from main is refused', _decision('git push origin feat', clone), 'deny')
+        check('pushing feat to a named destination is refused',
+              _decision('git push -u origin feat:refs/heads/feat', clone), 'deny')
+        check('a forced refspec is judged by its source', _decision('git push origin +feat', clone), 'deny')
+        check('a bare push from main still judges main', _decision('git push', clone), None)
+
+
+def test_a_push_that_only_deletes_sends_no_commit():
+    import tempfile
+    with tempfile.TemporaryDirectory() as base:
+        clone = _repo_with_a_bare_surface_commit_on_a_new_branch(base)
+        check('--delete sends nothing', _decision('git push origin --delete feat', clone), None)
+        check('an empty source deletes', _decision('git push origin :feat', clone), None)
 
 
 def test_non_json_stdin_is_survived():
