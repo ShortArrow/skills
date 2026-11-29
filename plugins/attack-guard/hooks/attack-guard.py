@@ -6,9 +6,10 @@ intruder's, so these shapes are left to a person at their own terminal. Which sh
 under which technique id, is the table attack-techniques.json beside this file, which
 other hooks may read as well. Its semantics:
 
-  version      2: line rules may use commands_from_each, then_only and remote_command_of.
+  version      3: line rules may use commands_from_each, then_only and remote_command_of (2),
+               and runs_path with the lists it reads (3).
   techniques   id -> ATT&CK name, as attack.mitre.org gives it today, or for an id that is not
-               ATT&CK's (canary, ssh-chain, ssh-scp-same-line) a name of its own.
+               ATT&CK's (canary, ssh-chain, ssh-scp-same-line, claude-path) a name of its own.
   fixes        id -> how to do the same thing in the shape that is allowed; the reason gives it
                apart from the ATT&CK list.
   prefixes     words skipped before the command name, with the options and numbers after them.
@@ -22,7 +23,7 @@ other hooks may read as well. Its semantics:
       first_argument     the first argument matches; not_first_argument: it does not;
       arguments          each regex matches some argument;
       flag_then_value    some argument matches the first regex and the next one the second.
-    "always_deny": true refuses whatever the machine's setting is (the canary).
+    "always_deny": true refuses whatever the machine's setting is (the canary, claude-path); on a line rule too.
   runners      commands that run another command line, read with the same rules, up to three deep:
       commands, parse_as   the runner's names, and whether the line inside is read as bash or PowerShell;
       script_after         the line is the arguments after the first one matching (cmd /c, bash -c, pwsh -Command);
@@ -34,9 +35,33 @@ other hooks may read as well. Its semantics:
       commands_from_each some simple command's name is in each of the lists;
       then_only          of the simple commands that run something, every one after the first
                          has its name in the list (a command after && or || counts, and so does
-                         one on the next line or inside $( ));
+                         one on the next line or inside $( ), a double-quoted one included),
+                         writes no file with > (a stream such as >&2, /dev/null or $null is
+                         fine), and has no argument that "then_only_refused_arguments", a map
+                         from a command to its regexes matched case-sensitively, finds for it
+                         (rg --pre starts a program; sort -o writes a file);
       remote_command_of  for a command named here, the arguments it hands the remote shell are
                          read the same way, so ssh host "a && b" is a and b;
+      runs_path          some simple command runs or sends a path this regex finds, after the
+                         line's own variables (S=..., $S = ..., $S=..., $env:X=...) are put in:
+                           the command itself, when "runnable" finds it; a value a PowerShell
+                             assignment only stores is not run;
+                           the script an "interpreters" command is given: the value after
+                             "script_flags" wherever it stands, else its first word that is not
+                             an option or the value of an "interpreter_value_flags" option,
+                             unless a "stop_flags" option (a command line, a module) comes first;
+                           any argument of a "sourcers" command;
+                           any argument of a "senders" command (ssh, scp), or a file fed to it on
+                             stdin, where "sent_path" finds a folder named for claude: the key,
+                             the files sent or received, and paths on the other machine, in the
+                             command ssh hands it or on scp's remote side;
+                           a file fed on stdin with < to an interpreter;
+                           a $( ) or backtick on a line with a sender that reads such a path;
+                           after a "directory_changers" command moved into such a path, a
+                             relative script, ./program or sourced file.
+                         A file a > redirect writes is not run, and Start-Process's file is read
+                         as a runner's line. The path found is what the reason names, put in
+                         for {path} in the rule's fix.
       line               the line matches.
 
 Each word counts only where a shell runs it as a command: at the start of the line or
@@ -51,11 +76,14 @@ Whether a match is refused or asked about is the machine's, never the repository
   {"deny_hosts": [glob...], "deny_remotes": [glob...]}, refuses on a host whose name
   matches, or in a clone with a remote URL that matches (case-insensitive globs);
   anything else asks. ATTACK_GUARD_HOSTNAME replaces the host name (tests).
-  Where the file refuses, a command whose ids are all in the table's
-  ask_where_refused_when_only (ssh or scp in the agreed form) is asked about instead;
-  ATTACK_GUARD=deny refuses it as well.
+  A command whose ids are all in the table's pass_when_only (a lone ssh or scp, or one
+  followed only by a command that shows a result) passes with no verdict where the machine
+  asks, and is asked about where the file refuses; any other id on the line, or an
+  always_deny one, still decides. ATTACK_GUARD=deny refuses it as well.
 
-Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow.
+Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow. When the
+guard cannot check the call (the input does not read, the table does not load, matching
+raises), it refuses with a reason that says the guard is broken and how the user takes it out.
 """
 import fnmatch
 import json
@@ -74,9 +102,11 @@ def commands(text, powershell):
     """(operators before it, words) for each simple command in text, as the shell would split them.
 
     The operators are every one met since the previous simple command, in order: && and ||
-    as two characters, and ;, |, &, a newline, (, ), {, }, a bash backtick or $( as one."""
+    as two characters, and ;, |, &, a newline, (, ), {, }, a bash backtick or $( as one.
+    A $( ) or bash backtick inside a double-quoted string runs too, so its commands follow the
+    one the string belongs to, after a $(. A heredoc leaves the word << where it began."""
     escape = '`' if powershell else '\\'
-    found, words, word, heredocs = [], [], [], []
+    found, words, word, heredocs, substituted = [], [], [], [], []
     state = {'ops': []}
     i, n = 0, len(text)
 
@@ -91,6 +121,9 @@ def commands(text, powershell):
             found.append((tuple(state['ops']), list(words)))
             words.clear()
             state['ops'] = []
+        for inner in substituted:
+            found.extend((('$(',) + ops, inner_words) for ops, inner_words in commands(inner, powershell))
+        substituted.clear()
         if op:
             state['ops'].append(op)
 
@@ -110,6 +143,7 @@ def commands(text, powershell):
             while j < n and text[j] != '"':
                 j += 2 if text[j] == escape else 1
             word.append(text[i + 1:j])
+            substituted.extend(substitutions(text[i + 1:j], powershell))
             i = j + 1
         elif powershell and text.startswith(("@'", '@"'), i):
             close = text.find('\n' + text[i + 1] + '@', i + 2)
@@ -122,6 +156,7 @@ def commands(text, powershell):
             m = re.compile(r'<<(-?)\s*([\'"]?)([^\s\'";|&<>()]+)\2').match(text, i)
             if m:
                 heredocs.append((m.group(3), m.group(1) == '-'))
+                words.append('<<')
                 i = m.end()
             else:
                 i += 2
@@ -163,6 +198,30 @@ def commands(text, powershell):
     return found
 
 
+def substitutions(quoted, powershell):
+    """The command lines a double-quoted string runs: each $( ) in it, and in bash each backtick pair."""
+    escape = '`' if powershell else '\\'
+    found, k, n = [], 0, len(quoted)
+    while k < n:
+        if quoted[k] == escape:
+            k += 2
+        elif quoted.startswith('$(', k):
+            depth, m = 1, k + 2
+            while m < n and depth:
+                depth += {'(': 1, ')': -1}.get(quoted[m], 0)
+                m += 1
+            found.append(quoted[k + 2:m - 1] if depth == 0 else quoted[k + 2:])
+            k = m
+        elif quoted[k] == '`' and not powershell:
+            close = quoted.find('`', k + 1)
+            close = n if close < 0 else close
+            found.append(quoted[k + 1:close])
+            k = close + 1
+        else:
+            k += 1
+    return found
+
+
 def name_and_arguments(words, prefixes):
     """The command a simple command runs, lower-cased without path or .exe, whether .exe was written, and its arguments."""
     rest = list(words)
@@ -192,7 +251,8 @@ def load_table():
     for rule in table['rules']:
         f = flags(rule)
         rule['_arguments'] = [re.compile(p, f) for p in rule.get('arguments', [])]
-        for key in ('first_argument', 'not_first_argument', 'stop_at', 'line'):
+        for key in ('first_argument', 'not_first_argument', 'stop_at', 'line', 'runs_path', 'sent_path', 'runnable',
+                    'script_flags', 'interpreter_value_flags', 'stop_flags'):
             if key in rule:
                 rule['_' + key] = re.compile(rule[key], f)
         if 'flag_then_value' in rule:
@@ -223,8 +283,9 @@ def command_matches(rule, name, exe, arguments, powershell):
     return True
 
 
-def line_matches(rule, command, parsed):
-    """Whether a whole command line meets a line rule."""
+def line_matches(rule, command, parsed, powershell=False, prefixes=()):
+    """Whether a whole command line meets a line rule: False, True, or for a runs_path rule the
+    path it found."""
     names = [name for _, _, (name, _, _) in parsed]
     if 'any_command' in rule and not set(rule['any_command']) & set(names):
         return False
@@ -235,14 +296,155 @@ def line_matches(rule, command, parsed):
         return False
     if 'then_only' in rule and only_results_follow(rule, parsed):
         return False
-    return '_line' not in rule or bool(rule['_line'].search(command))
+    hit = runs_path(rule, command, powershell, prefixes) if 'runs_path' in rule else ''
+    if 'runs_path' in rule and not hit:
+        return False
+    if '_line' in rule and not rule['_line'].search(command):
+        return False
+    return hit or True
+
+
+VARIABLE = re.compile(r'\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?')
+POWERSHELL_ASSIGNMENT = re.compile(r'^\$(?:env:)?([A-Za-z_][A-Za-z0-9_]*)=')
+
+
+def runs_path(rule, command, powershell, prefixes):
+    """The path a simple command on the line runs or sends that rule['_runs_path'] finds (or, for
+    ssh and scp, rule['_sent_path'] anywhere in their arguments, the other machine's side too),
+    or '' when there is none."""
+    path, sent_path, variables, moved_in = rule['_runs_path'], rule['_sent_path'], {}, ''
+    sender_on_line, substitution_reads = False, ''
+
+    def expanded(word):
+        return VARIABLE.sub(lambda m: variables.get(m.group(1).lower(), m.group(0)), word)
+
+    def here(word):
+        return bool(moved_in) and not re.match(r'^([\\/~$]|[A-Za-z]:)', word)
+
+    def found(texts, pattern=path):
+        """The whitespace- or quote-delimited path in texts that pattern finds, or ''."""
+        for text in texts:
+            for token in re.split(r'[\s\'"]+', text):
+                if pattern.search(token + ' '):
+                    return token
+        return ''
+
+    for ops, words in commands(command, powershell):
+        for word in words:
+            if ASSIGNMENT.match(word):
+                key, value = word.split('=', 1)
+                variables[key.lower()] = expanded(value)
+        stored_only = len(words) == 3 and words[0].startswith('$') and words[1] == '='
+        if len(words) > 2 and words[0].startswith('$') and words[1] == '=':
+            variables[words[0][1:].lower()] = expanded(words[2])
+        joined = POWERSHELL_ASSIGNMENT.match(words[0]) if powershell and len(words) == 1 else None
+        if joined:
+            variables[joined.group(1).lower()] = expanded(words[0][joined.end():])
+            continue
+        words = [expanded(w) for w in words]
+        name, _, arguments = name_and_arguments(words, prefixes)
+        if not name:
+            continue
+        written = words[len(words) - len(arguments) - 1]
+        arguments = not_written_to(arguments)
+        stdin = [b for a, b in zip(arguments, arguments[1:]) if a == '<'] + [a[1:] for a in arguments if a.startswith('<') and len(a) > 1]
+        if name in rule['directory_changers']:
+            moved_in = arguments[0] if arguments and path.search(arguments[0] + '/') else ''
+            continue
+        if set(ops) & {'$(', '`'}:
+            substitution_reads = substitution_reads or found(arguments + stdin)
+        runnable = rule['_runnable'].search(written) and not stored_only
+        if runnable and path.search(written):
+            return written
+        if runnable and here(written) and re.search(r'[\\/]', written):
+            return moved_in
+        if name in rule['senders']:
+            sender_on_line = True
+            hit = found(arguments + stdin, sent_path)
+            if hit:
+                return hit
+            continue
+        if name in rule['sourcers']:
+            if any(here(a) for a in arguments):
+                return moved_in
+            hit = found(arguments)
+        else:
+            hit = found(stdin) if name in rule['interpreters'] else ''
+        if hit:
+            return hit
+        if name in rule['interpreters']:
+            script = interpreter_script(rule, arguments)
+            if script and path.search(script):
+                return script
+            if script and here(script):
+                return moved_in
+    return substitution_reads if sender_on_line else ''
+
+
+OUTPUT_REDIRECT = re.compile(r'^(\d*|&)>>?(&\d*)?$')
+
+
+def not_written_to(arguments):
+    """The arguments without the files a > redirect writes, given apart (> x) or joined (>x, 2>x)."""
+    kept, skip = [], False
+    for a in arguments:
+        if skip:
+            skip = False
+        elif OUTPUT_REDIRECT.match(a):
+            skip = not a.endswith(('&1', '&2'))
+        elif not re.match(r'^(\d*|&)>', a):
+            kept.append(a)
+    return kept
+
+
+def interpreter_script(rule, arguments):
+    """The script an interpreter is given, or None when it is given a command line or a module:
+    the value of a script flag wherever it stands, else the first word that is neither an
+    option nor the value of one."""
+    for i, a in enumerate(arguments[:-1]):
+        if rule['_script_flags'].search(a):
+            return arguments[i + 1]
+    skip = False
+    for a in arguments:
+        if skip:
+            skip = False
+        elif rule['_stop_flags'].search(a):
+            return None
+        elif rule['_interpreter_value_flags'].search(a) or a == '<':
+            skip = True
+        elif not a.startswith(('-', '<')):
+            return a
+    return None
+
+
+REDIRECT_OUT = re.compile(r'^(\d|\*|&)?>>?(.*)$')
+DISCARD = ('/dev/null', '$null', 'nul')
+
+
+def writes_a_file(arguments):
+    """Whether a > redirect among the arguments writes a file: not a stream (>&2) or a discard (/dev/null, $null)."""
+    for i, a in enumerate(arguments):
+        m = REDIRECT_OUT.match(a)
+        if not m:
+            continue
+        target = m.group(2) or (arguments[i + 1] if i + 1 < len(arguments) else '')
+        if target and not target.startswith('&') and target.lower() not in DISCARD:
+            return True
+    return False
 
 
 def only_results_follow(rule, parsed):
     """Whether every simple command after the first that runs something is one then_only lists,
     on this line and in what a command named in remote_command_of hands the remote shell."""
     running = [(name, arguments) for _, _, (name, _, arguments) in parsed if name]
-    if any(name not in rule['then_only'] for name, _ in running[1:]):
+    refused = {name: [re.compile(p) for p in patterns]
+               for name, patterns in rule.get('then_only_refused_arguments', {}).items()}
+
+    def shows_only(name, arguments):
+        return (name in rule['then_only'] and not writes_a_file(arguments)
+                and not any(p.search(a) for p in refused.get(name, []) for a in arguments))
+
+    if not all(shows_only(name, arguments) for name, arguments in running[1:]):
         return False
     for name, arguments in running:
         if name in rule.get('remote_command_of', []):
@@ -299,8 +501,11 @@ def matches(tool, command, table=None, depth=0):
                     tool_inside = 'PowerShell' if runner['parse_as'] == 'powershell' else 'Bash'
                     found += matches(tool_inside, inner, table, depth + 1)
     for rule in table['rules']:
-        if rule.get('scope') == 'line' and line_matches(rule, command, parsed):
-            found.append((rule['technique'], command.strip()))
+        hit = rule.get('scope') == 'line' and line_matches(rule, command, parsed, powershell, table['prefixes'])
+        if hit:
+            found.append((rule['technique'], hit if isinstance(hit, str) else command.strip()))
+            if rule.get('always_deny'):
+                found.append(('!deny', ''))
     return found
 
 
@@ -339,12 +544,12 @@ def mode(cwd):
     return 'ask'
 
 
-def asked_where_refused(found):
-    """Whether every id found is one the table asks about even on a machine whose file refuses;
+def passes_alone(found):
+    """Whether every id found is one the table lets through on its own (a lone ssh or scp);
     ATTACK_GUARD=deny refuses them all the same."""
     if os.environ.get('ATTACK_GUARD', '').strip().lower() == 'deny':
         return False
-    return {t for t, _ in found} <= set(TABLE_RULES.get('ask_where_refused_when_only', []))
+    return {t for t, _ in found} <= set(TABLE_RULES.get('pass_when_only', []))
 
 
 def reason(found, command, decision):
@@ -354,37 +559,67 @@ def reason(found, command, decision):
             seen.append((technique, words))
     fixes = TABLE_RULES.get('fixes', {})
     listed = '、'.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{w}' for t, w in seen if t not in fixes)
-    head = f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
-    head += ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t]}' for t, _ in seen if t in fixes)
+    head = ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t].replace("{path}", w)}' for t, w in seen if t in fixes)
+    head += f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
     if decision == 'deny' and any(t in fixes for t, _ in seen):
-        return head + 'このマシンでは、エージェントからは実行しない。上の形に直したうえで、要るなら、ユーザーに頼んで、ユーザー自身の端末で 1 行ずつ手で打ってもらう。'
+        return head + 'このマシンの設定にかかわらず、エージェントからは実行しない。上のとおり書き直してから、もう一度実行する。'
     if decision == 'deny':
         return (head + 'このマシンでは、エージェントからは実行しない。要るなら、ユーザーに頼んで、'
                 f'ユーザー自身の端末で手で打ってもらう：{command.strip()}')
     return head + '実行してよいか、ユーザーに確かめる。'
 
 
-def main():
-    try:
-        data = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
-        tool, command = data.get('tool_name', ''), data['tool_input']['command']
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return
+def verdict(decision, why):
+    text = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
+                                              'permissionDecisionReason': why}}, ensure_ascii=False)
+    # Bytes, not print: a console code page such as cp1252 cannot encode the Japanese reason.
+    sys.stdout.buffer.write(text.encode('utf-8') + b'\n')
+
+
+def refuse_as_broken(what):
+    """Refuses the call because the guard cannot check it; the same words as run-python.sh's."""
+    verdict('deny', f'attack-guard 自体が壊れていて、このコマンドを確かめられない（{what}）。確かめずに通すことはしない。'
+                    'ユーザーに伝えて、直すか外してもらう。外すには、ユーザーが自分の端末で '
+                    '! claude plugin disable attack-guard@shortarrow-skills を打ち、/reload-plugins で読み直す。')
+
+
+def decide(data):
+    tool, command = data.get('tool_name', ''), data['tool_input']['command']
     found = matches(tool, command)
     if not found:
         return
-    decision = 'deny' if ('!deny', '') in found else mode(data.get('cwd') or os.getcwd())
+    refused = ('!deny', '') in found
     found = [f for f in found if f[0] != '!deny']
-    if decision == 'deny' and asked_where_refused(found):
-        decision = 'ask'
-    verdict = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
-                                                 'permissionDecisionReason': reason(found, command, decision)}},
-                         ensure_ascii=False)
-    # Bytes, not print: a console code page such as cp1252 cannot encode the Japanese reason.
-    sys.stdout.buffer.write(verdict.encode('utf-8') + b'\n')
+    machine = mode(data.get('cwd') or os.getcwd())
+    if not refused and passes_alone(found):
+        if machine == 'ask':
+            return
+        machine = 'ask'
+    decision = 'deny' if refused else machine
+    verdict(decision, reason(found, command, decision))
 
 
-TABLE_RULES = load_table()
+def main():
+    """A guard that cannot check a call refuses it: unreadable input, a table that did not load
+    and an exception while matching each end in a deny that says so."""
+    try:
+        data = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
+    except ValueError:
+        return refuse_as_broken('フックの入力を JSON として読めない')
+    if not isinstance(data, dict) or not isinstance((data.get('tool_input') or {}).get('command'), str):
+        return refuse_as_broken('フックの入力に tool_input.command がない')
+    if TABLE_RULES is None:
+        return refuse_as_broken(f'表 attack-techniques.json を読み込めない：{TABLE_ERROR}')
+    try:
+        decide(data)
+    except Exception as error:
+        refuse_as_broken(f'判定の途中で {type(error).__name__} が出た')
+
+
+try:
+    TABLE_RULES, TABLE_ERROR = load_table(), None
+except (OSError, ValueError, KeyError, TypeError, re.error) as error:
+    TABLE_RULES, TABLE_ERROR = None, type(error).__name__
 
 if __name__ == '__main__':
     main()

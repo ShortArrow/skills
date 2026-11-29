@@ -411,14 +411,32 @@ Whether a match is refused or asked about belongs to the machine and is never wr
 `ATTACK_GUARD=deny` or `ask` decides,
 and otherwise `~/.claude/attack-guard.json` refuses on the host names and remote URLs its globs list,
 and asks everywhere else.
-It starts through `hooks/run-python.sh` with `--deny-without-python`,
+A broken guard refuses the call:
+Claude Code reads a hook's exit 0 with no output, and any exit other than 0 or 2, as no decision,
+so a guard that broke quietly would let everything through.
+It starts through `hooks/run-python.sh` with `--refuse-when-broken`,
 which takes python3 or python, whichever runs as Python 3,
-and refuses every call with its reason when neither does,
-since a guard that cannot start would otherwise let everything through.
+and refuses with a reason when neither runs, when the script is missing,
+or when the script ends with a status other than 0;
+the script refuses input it cannot read, a table that did not load and an exception while matching.
+Its two commands carry `"onFailure": "block"` and no `|| true`,
+so a timeout or a shell that does not start blocks the call as well.
+The reason says the guard is broken and that the user takes it out with
+`! claude plugin disable attack-guard@shortarrow-skills` and `/reload-plugins`;
+the `!` runs it in the user's own shell, which no PreToolUse hook sees.
+The cost is that while the plugin's cache lags a marketplace update and lacks the script,
+every Bash and PowerShell call is refused, until `claude plugin update` catches it up.
+`tests/test_attack_guard_failure_modes.py` breaks the plugin each of these ways.
 It writes its verdict to stdout as UTF-8 bytes rather than with `print`,
 because a Windows console set to a code page such as cp1252 cannot encode the Japanese reason,
 and the hook then raised and gave no verdict;
 the windows-latest runner showed it, where a machine set to UTF-8 did not.
+Two tools measure a change before it is committed.
+`tools/attack-guard-replay.py` replays the matcher over the Bash and PowerShell calls recorded on the machine,
+counts each id and verdict, and with `--against` a copy of the hooks folder from before the change,
+lists the ids each call gains or loses, with paths and hosts masked and no project names.
+`tools/bench-hook-startup.py` times one call the way Claude Code starts the hook,
+since that cost comes before every Bash and PowerShell call.
 One fixed line, `echo attack-guard-canary`, is always refused,
 so a machine can see the hook is live without running anything a detector would flag.
 It is a plugin of its own so that a machine can keep it on whatever happens to the others,
@@ -442,24 +460,73 @@ and ssh runs it on one line.
 `ssh-scp-same-line` is a line with both,
 `ssh-chain` a line with either where something other than a result follows the first command,
 on the same line, on the next line of the same call, or inside the command ssh hands the remote shell.
-What may follow is the rule's `then_only` list in the table (`echo $?`, `Write-Output $LASTEXITCODE` and the like),
+What may follow is the rule's `then_only` list in the table
+(`echo $?`, `Write-Output $LASTEXITCODE`, a filter that shows part of the output: grep, rg, head, tail and the like,
+and one that only shapes it: sort, wc, cut, tr, jq, column, `Out-String`, `Format-Table`, `Measure-Object`, `ConvertFrom-Json`),
 so the list changes without touching the script.
+uniq is left out because it writes to a second file argument,
+and the rule's `then_only_refused_arguments` refuses sort's `-o`, which writes a file,
+per command so that grep's `-o` stays a shown result.
 A braced variable such as `${HOME}` or `${env:TEMP}` stays inside its word,
 so it neither splits a command nor hides the ssh after it.
-Every such line is T1021.004 already,
-so these ids change the reason and not whether a call is refused or asked about.
-Where the globs in `~/.claude/attack-guard.json` refuse,
-a line whose only id is T1021.004, that is ssh or scp in the agreed form,
-is asked about instead,
-so the form agreed for that machine can run once the user allows it;
-the table's `ask_where_refused_when_only` lists the ids,
+Both ids are refused on every machine,
+and the reason hands the fix back to the agent to rewrite the line.
+A line in the agreed form, whose only id is T1021.004,
+passes with no verdict on a machine that asks,
+so ssh and scp at the head of a line no longer ask by themselves there.
+Where the globs in `~/.claude/attack-guard.json` refuse, the same line is asked about,
+because it still sends a key, runs a command on the other machine or reads a file there,
+and a machine is set to refuse so that nothing of that kind runs without the user seeing it.
+Any other id on the line still decides first:
+a claude path, a tunnel (T1572), a key read (T1552.004) and the rest.
+The table's `pass_when_only` lists the ids that pass alone,
 and `ATTACK_GUARD=deny` refuses them as well.
-On a machine that refuses, the reason asks for the reworked form,
-not for the chained line to be typed by hand.
+A line passes only when nothing else on it runs:
+a `$( )` or backtick inside double quotes is read as a command,
+a shown result that writes a file with `>` is no longer only shown,
+and `rg --pre`, which starts a program, is refused by the rule's `then_only_refused_arguments`.
+`ssh-local-command` refuses the ssh and scp options that start a program on this machine
+(`ProxyCommand`, `LocalCommand`, `KnownHostsCommand`, scp's `-S`), pointing to `-J` for a jump host,
+and `ssh-stdin` refuses steps fed to ssh with `<`, `<<` or `<<<`,
+both on every machine with their fix.
+A config file named with `-F`, which can carry the same options, is not read.
 Each line rule names `any_command` or `line`,
 so a reader that skips the keys version 2 added matches every ssh or scp line rather than every line.
 
-Every script hook command ends in `|| true` and runs in bash.
+The table also holds `claude-path`:
+a script, program or key in a folder whose name contains `claude`
+(Claude Code's scratchpad under `%TEMP%\claude`, or `~/.claude`)
+is not run from there or used with ssh or scp,
+because an endpoint detector flags a throwaway script started from a temporary folder.
+It is refused on every machine, whatever the setting,
+and its reason comes before the ATT&CK list:
+allowing an ATT&CK ask would otherwise run the line with the claude path as it is.
+The reason names the path it found
+and says to retype the line with a folder whose name lacks `claude`,
+and, for a script, to generalise it into the repository's `tools/`, or into dotfiles or skills;
+the agent reads that and rewrites the line itself,
+and `tests/test_attack_guard.py` holds the text fixed.
+Running here matches:
+the command itself, the script an interpreter is given,
+what `.` or `source` reads, a file fed on stdin,
+and a relative script, `./program` or sourced file after a `cd` into such a folder.
+For ssh and scp every argument counts,
+the key, the files sent or received, and a path on the other machine,
+in the command ssh hands it or on scp's remote side,
+as is a `$( )` or backtick on the same line that reads such a path.
+Reading, writing and listing those folders here,
+a value a variable only stores
+and a file a `>` redirect writes all pass,
+since an agent reads its own settings and memory all day.
+Replayed over the Bash and PowerShell calls recorded on one development machine,
+a match of such a path anywhere in the command text took about five times as many calls as this rule,
+nearly all of them reads.
+The line's own variables are put in before matching,
+so `S=<scratchpad>; python $S/x.py` matches.
+The rule's lists (`interpreters`, `senders`, `sourcers` and the rest) are in the table,
+and its `line` key keeps a reader that skips the keys version 3 added to lines that name such a folder.
+
+Every script hook command runs in bash and ends in `|| true`, except attack-guard's, which blocks when it fails.
 A Python hook starts through `hooks/run-python.sh`,
 which takes python3 or python, whichever runs as Python 3:
 a Linux machine may have python3 alone,
