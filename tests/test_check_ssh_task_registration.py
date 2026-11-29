@@ -86,6 +86,7 @@ def test_the_reason_names_the_skill_and_the_one_line():
     run = subprocess.run([shell(), SCRIPT], input=payload.encode(), capture_output=True)
     reason = json.loads(run.stdout)['hookSpecificOutput']['permissionDecisionReason']
     assert 'hyperv-clean-vm' in reason and 'scp' in reason and '-File' in reason
+    assert '&& ssh' not in reason, "attack-guard's table names scp and ssh on one line; the advice must not be that shape"
 
 
 def wired_commands():

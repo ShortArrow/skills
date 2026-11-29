@@ -237,9 +237,9 @@ def test_a_host_named_in_the_local_setting_refuses(tmp_path):
     config = tmp_path / 'guard.json'
     config.write_text(json.dumps({'deny_hosts': ['CORP-*']}), encoding='utf-8')
     env = isolated(tmp_path, ATTACK_GUARD_CONFIG=str(config), ATTACK_GUARD_HOSTNAME='corp-ws042')
-    assert run('Bash', f'ssh {H} uptime', env)['permissionDecision'] == 'deny'
+    assert run('Bash', f'nmap {H}', env)['permissionDecision'] == 'deny'
     env['ATTACK_GUARD_HOSTNAME'] = 'home-desktop'
-    assert run('Bash', f'ssh {H} uptime', env)['permissionDecision'] == 'ask'
+    assert run('Bash', f'nmap {H}', env)['permissionDecision'] == 'ask'
 
 
 def test_a_repository_named_in_the_local_setting_refuses(tmp_path):
@@ -250,8 +250,8 @@ def test_a_repository_named_in_the_local_setting_refuses(tmp_path):
     config = tmp_path / 'guard.json'
     config.write_text(json.dumps({'deny_remotes': ['*/corp-org/*']}), encoding='utf-8')
     env = isolated(tmp_path, ATTACK_GUARD_CONFIG=str(config), ATTACK_GUARD_HOSTNAME='home-desktop')
-    assert run('Bash', f'ssh {H} uptime', env, cwd=str(repo))['permissionDecision'] == 'deny'
-    assert run('Bash', f'ssh {H} uptime', env, cwd=str(tmp_path))['permissionDecision'] == 'ask'
+    assert run('Bash', f'nmap {H}', env, cwd=str(repo))['permissionDecision'] == 'deny'
+    assert run('Bash', f'nmap {H}', env, cwd=str(tmp_path))['permissionDecision'] == 'ask'
 
 
 def test_the_environment_setting_overrides_the_file(tmp_path):
@@ -277,6 +277,8 @@ def test_the_table_is_portable(tmp_path):
     patterns = []
     for rule in table['rules']:
         assert rule['technique'] in table['techniques'], rule
+        if rule.get('scope') == 'line':
+            assert 'any_command' in rule or 'line' in rule, ('a reader that skips newer keys would match every line', rule)
         patterns += rule.get('arguments', []) + rule.get('flag_then_value', [])
         patterns += [rule[k] for k in ('first_argument', 'not_first_argument', 'stop_at', 'line') if k in rule]
     for p in patterns:
@@ -309,3 +311,138 @@ def test_the_marketplace_wires_it_on_both_shells_and_the_command_decides(tmp_pat
         assert hook['command'].endswith('|| true')
         assert run(matcher, f'ssh {H} uptime', env, argv=[shell(), '-c', hook['command']])['permissionDecision'] == 'deny'
         assert run(matcher, 'git status', env, argv=[shell(), '-c', hook['command']]) is None
+
+
+# The agreed form for ssh and scp: one transfer, then one line that runs what was sent.
+# On a line with ssh or scp, only a command that shows a result (echo $?, Write-Output
+# $LASTEXITCODE and the like, listed in the table) may follow the first, and scp and ssh
+# never share a line. Every such line is T1021.004 already; these ids add the fix.
+
+S = 'sh /tmp/run.sh'
+P = 'pwsh -NoProfile -File C:/tmp/run.ps1'
+
+# (tool, command, the id the reason must name)
+CHAIN_MATCH = [
+    ('Bash', f'scp run.sh {H}:/tmp/ && ssh {H} {S}', 'ssh-scp-same-line'),
+    ('PowerShell', f'scp run.ps1 {H}:C:/tmp/; ssh {H} {P}', 'ssh-scp-same-line'),
+    ('Bash', f'scp run.sh {H}:/tmp/\nssh {H} {S}', 'ssh-scp-same-line'),
+    ('Bash', f'ssh {H} uptime && ssh {H} df', 'ssh-chain'),
+    ('Bash', f'ssh {H} make | tail -5', 'ssh-chain'),
+    ('Bash', f'ssh {H} make 2>&1 | tail -5', 'ssh-chain'),
+    ('Bash', f'cd build && scp out.tar {H}:/tmp/', 'ssh-chain'),
+    ('Bash', f'ssh {H} {S}; echo $?; ls', 'ssh-chain'),
+    ('Bash', f'ssh {H} {S}\nrm run.sh', 'ssh-chain'),
+    ('Bash', f'ssh {H} "cd /srv && make"', 'ssh-chain'),
+    ('Bash', f"ssh {H} '{S}; rm /tmp/run.sh'", 'ssh-chain'),
+    ('PowerShell', f'ssh {H} uptime; Get-Date', 'ssh-chain'),
+    ('PowerShell', f'ssh {H} {P}; Remove-Item run.ps1', 'ssh-chain'),
+    ('Bash', f'bash -c "ssh {H} uptime && ssh {H} df"', 'ssh-chain'),
+]
+
+# Lines with ssh or scp in the agreed form, or followed only by a command that shows a result.
+CHAIN_PASS = [
+    ('Bash', f'ssh {H} {S}'),
+    ('Bash', f'scp run.sh {H}:/tmp/'),
+    ('Bash', f'ssh {H} {S}; echo $?'),
+    ('Bash', f'ssh {H} {S} && echo ok || echo failed'),
+    ('Bash', f'ssh {H} {S} 2>&1; echo "exit $?"'),
+    ('Bash', f'ssh {H} uptime >&2'),
+    ('Bash', rf"ssh {H} uptime &> /dev/null; printf '%s\n' $?"),
+    ('Bash', f'ssh {H} {S}\necho $?'),
+    ('Bash', f"ssh {H} '{S}; echo $?'"),
+    ('Bash', f'x=$(ssh {H} hostname); echo "$x"'),
+    ('PowerShell', f'ssh {H} {P}; Write-Output $LASTEXITCODE'),
+    ('PowerShell', f'ssh {H} {P}; $LASTEXITCODE'),
+    ('PowerShell', f'ssh {H} {P}; Write-Host "exit: $LASTEXITCODE"'),
+    ('PowerShell', f'ssh {H} {P}; echo $?'),
+    ('PowerShell', f'$out = ssh {H} uptime 2>&1; Write-Output $out'),
+    ('PowerShell', rf'& "C:\Windows\System32\OpenSSH\ssh.exe" {H} uptime'),
+    ('Bash', f'ssh -i ${{HOME}}/.ssh/key {H} {S}; echo ${{?}}'),
+    ('Bash', f'scp run.sh ${{T}}:/tmp/'),
+    ('PowerShell', f'scp ${{env:TEMP}}/run.ps1 {H}:C:/tmp/'),
+]
+
+CHAIN_IDS = ('ssh-chain', 'ssh-scp-same-line')
+
+
+@pytest.mark.parametrize('tool,command,rule', CHAIN_MATCH)
+def test_an_ssh_or_scp_line_with_more_than_a_result_after_it_is_stopped(tmp_path, tool, command, rule):
+    out = run(tool, command, isolated(tmp_path, ATTACK_GUARD='deny'))
+    assert out['permissionDecision'] == 'deny' and rule in out['permissionDecisionReason'], command
+
+
+@pytest.mark.parametrize('tool,command', CHAIN_PASS)
+def test_an_ssh_or_scp_line_in_the_agreed_form_is_only_t1021(tmp_path, tool, command):
+    reason = run(tool, command, isolated(tmp_path, ATTACK_GUARD='deny'))['permissionDecisionReason']
+    assert 'T1021.004' in reason and not any(i in reason for i in CHAIN_IDS), command
+
+
+@pytest.mark.parametrize('setting', ['deny', 'ask'])
+def test_the_reason_says_how_to_send_and_run_it_and_does_not_call_it_attack(tmp_path, setting):
+    out = run('Bash', f'scp run.sh {H}:/tmp/ && ssh {H} {S} && rm run.sh', isolated(tmp_path, ATTACK_GUARD=setting))
+    assert out['permissionDecision'] == setting
+    reason = out['permissionDecisionReason']
+    assert 'スクリプト' in reason and 'scp' in reason and '1 行' in reason
+    attack = next(s for s in reason.split('。') if 'MITRE ATT&CK' in s)
+    assert not any(i in attack for i in CHAIN_IDS)
+    assert '&& rm run.sh' not in reason, 'the chained line is not what the user should type either'
+
+
+def test_what_may_follow_is_listed_in_the_table_not_the_code():
+    with open(os.path.join(ROOT, 'plugins', 'attack-guard', 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
+        table = json.load(f)
+    chain = next(r for r in table['rules'] if r['technique'] == 'ssh-chain')
+    assert {'echo', 'write-output', 'write-host', '$lastexitcode', '$?'} <= set(chain['then_only'])
+    assert table['version'] == 2 and set(table['fixes']) == set(CHAIN_IDS)
+    with open(SCRIPT, encoding='utf-8') as f:
+        source = f.read().lower()
+    assert 'write-host' not in source and 'lastexitcode' not in source
+
+
+# A machine whose file refuses still asks about ssh and scp in the agreed form, so the
+# form agreed for it can run once the user allows it; ATTACK_GUARD=deny keeps refusing it.
+
+AGREED = [
+    ('Bash', f'scp run.sh {H}:/tmp/'),
+    ('Bash', f'ssh {H} {S}'),
+    ('Bash', f'ssh {H} {S}; echo $?'),
+    ('PowerShell', f'ssh {H} {P}; Write-Output $LASTEXITCODE'),
+]
+
+STILL_REFUSED = [
+    ('Bash', f'scp run.sh {H}:/tmp/ && ssh {H} {S}'),
+    ('Bash', f'ssh {H} make | tail -5'),
+    ('Bash', f'ssh -L 8080:localhost:80 {H}'),
+    ('Bash', 'cat ~/.ssh/id_ed25519'),
+    ('Bash', f'nmap {H}'),
+]
+
+
+def refusing_file(tmp_path):
+    config = tmp_path / 'guard.json'
+    config.write_text(json.dumps({'deny_hosts': ['*']}), encoding='utf-8')
+    return isolated(tmp_path, ATTACK_GUARD_CONFIG=str(config))
+
+
+@pytest.mark.parametrize('tool,command', AGREED)
+def test_a_refusing_machine_asks_about_the_agreed_form(tmp_path, tool, command):
+    out = run(tool, command, refusing_file(tmp_path))
+    assert out['permissionDecision'] == 'ask' and 'T1021.004' in out['permissionDecisionReason'], command
+
+
+@pytest.mark.parametrize('tool,command', STILL_REFUSED)
+def test_a_refusing_machine_still_refuses_everything_else(tmp_path, tool, command):
+    assert run(tool, command, refusing_file(tmp_path))['permissionDecision'] == 'deny', command
+
+
+@pytest.mark.parametrize('tool,command', AGREED)
+def test_attack_guard_deny_refuses_the_agreed_form_too(tmp_path, tool, command):
+    env = refusing_file(tmp_path)
+    env['ATTACK_GUARD'] = 'deny'
+    assert run(tool, command, env)['permissionDecision'] == 'deny', command
+
+
+def test_which_ids_are_asked_about_on_a_refusing_machine_is_in_the_table():
+    with open(os.path.join(ROOT, 'plugins', 'attack-guard', 'hooks', 'attack-techniques.json'), encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['ask_where_refused_when_only'] == ['T1021.004']

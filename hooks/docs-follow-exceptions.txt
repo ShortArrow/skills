@@ -9,4 +9,4 @@
 # the excuse cannot outlive what it excused. A path would be a permanent hole.
 # Once the commit is pushed the entry is spent, and every refusal lists the spent
 # ones so they can be deleted.
-9879496dca3ff5c1b9c9af0203b394e928ebba43  makes the commit check read each plugin's skills and hooks from its own source; the next commit documents the folder layout it checks in docs/CONTRIBUTING.md
+e0d4b0b23b09720915d781c8152fc07c4dd57a7d  only records which operators come before each simple command; the matches are the same on every recorded call, and the next feat commit documents the rules that use them in docs/CONTRIBUTING.md

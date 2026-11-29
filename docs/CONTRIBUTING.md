@@ -390,6 +390,8 @@ It refuses a command that runs `ssh` in command position and,
 from there on,
 creates, changes or deletes a task with `schtasks` or a `ScheduledTask` cmdlet,
 and lets querying, running and ending a task through.
+Its reason gives the scp and the ssh as two separate calls,
+the form attack-guard's table holds.
 `tests/test_check_ssh_task_registration.py` holds the shapes it refuses and lets through,
 and runs the marketplace's own command for each shell.
 
@@ -432,6 +434,30 @@ and so that installing the catalogue does not start asking about every `ssh`.
 `check-ssh-task-registration.sh` stays:
 it refuses a task registered on the ssh line on every machine,
 where this hook may only ask.
+The same table holds the agreed form for ssh and scp,
+which is not ATT&CK's and so carries ids of its own and a fix the reason gives apart from the ATT&CK list:
+what is to run goes into a script,
+scp sends it on a line of its own,
+and ssh runs it on one line.
+`ssh-scp-same-line` is a line with both,
+`ssh-chain` a line with either where something other than a result follows the first command,
+on the same line, on the next line of the same call, or inside the command ssh hands the remote shell.
+What may follow is the rule's `then_only` list in the table (`echo $?`, `Write-Output $LASTEXITCODE` and the like),
+so the list changes without touching the script.
+A braced variable such as `${HOME}` or `${env:TEMP}` stays inside its word,
+so it neither splits a command nor hides the ssh after it.
+Every such line is T1021.004 already,
+so these ids change the reason and not whether a call is refused or asked about.
+Where the globs in `~/.claude/attack-guard.json` refuse,
+a line whose only id is T1021.004, that is ssh or scp in the agreed form,
+is asked about instead,
+so the form agreed for that machine can run once the user allows it;
+the table's `ask_where_refused_when_only` lists the ids,
+and `ATTACK_GUARD=deny` refuses them as well.
+On a machine that refuses, the reason asks for the reworked form,
+not for the chained line to be typed by hand.
+Each line rule names `any_command` or `line`,
+so a reader that skips the keys version 2 added matches every ssh or scp line rather than every line.
 
 Every script hook command ends in `|| true` and runs in bash.
 A Python hook starts through `hooks/run-python.sh`,

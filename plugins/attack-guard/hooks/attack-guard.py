@@ -1,11 +1,16 @@
-"""PreToolUse on Bash and PowerShell: stop a command shaped like a MITRE ATT&CK technique.
+"""PreToolUse on Bash and PowerShell: stop a command shaped like a MITRE ATT&CK technique,
+or an ssh or scp line outside the agreed form.
 
 An agent's ssh, port probe or key read looks the same to an endpoint detector as an
 intruder's, so these shapes are left to a person at their own terminal. Which shapes, and
 under which technique id, is the table attack-techniques.json beside this file, which
 other hooks may read as well. Its semantics:
 
-  techniques   id -> ATT&CK name, as attack.mitre.org gives it today.
+  version      2: line rules may use commands_from_each, then_only and remote_command_of.
+  techniques   id -> ATT&CK name, as attack.mitre.org gives it today, or for an id that is not
+               ATT&CK's (canary, ssh-chain, ssh-scp-same-line) a name of its own.
+  fixes        id -> how to do the same thing in the shape that is allowed; the reason gives it
+               apart from the ATT&CK list.
   prefixes     words skipped before the command name, with the options and numbers after them.
   rules        a match is the first technique of every rule a command meets; regexes are
                searched case-insensitively unless "case_sensitive" is true, and use no
@@ -26,6 +31,12 @@ other hooks may read as well. Its semantics:
     A rule with "scope": "line" is met by the whole command line when all of these hold:
       any_command        some simple command's name is in the list;
       any_piped_command  some simple command after a | has its name in the list;
+      commands_from_each some simple command's name is in each of the lists;
+      then_only          of the simple commands that run something, every one after the first
+                         has its name in the list (a command after && or || counts, and so does
+                         one on the next line or inside $( ));
+      remote_command_of  for a command named here, the arguments it hands the remote shell are
+                         read the same way, so ssh host "a && b" is a and b;
       line               the line matches.
 
 Each word counts only where a shell runs it as a command: at the start of the line or
@@ -40,6 +51,9 @@ Whether a match is refused or asked about is the machine's, never the repository
   {"deny_hosts": [glob...], "deny_remotes": [glob...]}, refuses on a host whose name
   matches, or in a clone with a remote URL that matches (case-insensitive globs);
   anything else asks. ATTACK_GUARD_HOSTNAME replaces the host name (tests).
+  Where the file refuses, a command whose ids are all in the table's
+  ask_where_refused_when_only (ssh or scp in the agreed form) is asked about instead;
+  ATTACK_GUARD=deny refuses it as well.
 
 Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow.
 """
@@ -57,10 +71,13 @@ SEPARATORS = set(';|&(){}\n')
 
 
 def commands(text, powershell):
-    """(separator before it, words) for each simple command in text, as the shell would split them."""
+    """(operators before it, words) for each simple command in text, as the shell would split them.
+
+    The operators are every one met since the previous simple command, in order: && and ||
+    as two characters, and ;, |, &, a newline, (, ), {, }, a bash backtick or $( as one."""
     escape = '`' if powershell else '\\'
     found, words, word, heredocs = [], [], [], []
-    state = {'sep': ''}
+    state = {'ops': []}
     i, n = 0, len(text)
 
     def end_word():
@@ -68,12 +85,14 @@ def commands(text, powershell):
             words.append(''.join(word))
             word.clear()
 
-    def end_command(sep):
+    def end_command(op):
         end_word()
         if words:
-            found.append((state['sep'], list(words)))
+            found.append((tuple(state['ops']), list(words)))
             words.clear()
-        state['sep'] = sep
+            state['ops'] = []
+        if op:
+            state['ops'].append(op)
 
     while i < n:
         c = text[i]
@@ -117,11 +136,22 @@ def commands(text, powershell):
                     if (line.lstrip('\t') if dash else line) == delimiter:
                         break
             heredocs.clear()
+        elif c == '&' and (word[-1:] in (['>'], ['<']) or text.startswith('&>', i)):
+            word.append(c)
+            i += 1
+        elif text.startswith(('&&', '||', '|&'), i):
+            end_command(text[i:i + 2])
+            i += 2
         elif c in SEPARATORS or (c == '`' and not powershell):
             end_command(c)
             i += 1
+        elif c == '$' and text.startswith('${', i):
+            close = text.find('}', i + 2)
+            close = n - 1 if close < 0 else close
+            word.append(text[i:close + 1])
+            i = close + 1
         elif c == '$' and text.startswith('$(', i):
-            end_command('(')
+            end_command('$(')
             i += 2
         elif c in ' \t\r':
             end_word()
@@ -198,10 +228,29 @@ def line_matches(rule, command, parsed):
     names = [name for _, _, (name, _, _) in parsed]
     if 'any_command' in rule and not set(rule['any_command']) & set(names):
         return False
-    if 'any_piped_command' in rule and not any(sep == '|' and name in rule['any_piped_command']
-                                               for sep, _, (name, _, _) in parsed):
+    if 'any_piped_command' in rule and not any(ops[-1:] in (('|',), ('||',)) and name in rule['any_piped_command']
+                                               for ops, _, (name, _, _) in parsed):
+        return False
+    if 'commands_from_each' in rule and not all(set(group) & set(names) for group in rule['commands_from_each']):
+        return False
+    if 'then_only' in rule and only_results_follow(rule, parsed):
         return False
     return '_line' not in rule or bool(rule['_line'].search(command))
+
+
+def only_results_follow(rule, parsed):
+    """Whether every simple command after the first that runs something is one then_only lists,
+    on this line and in what a command named in remote_command_of hands the remote shell."""
+    running = [(name, arguments) for _, _, (name, _, arguments) in parsed if name]
+    if any(name not in rule['then_only'] for name, _ in running[1:]):
+        return False
+    for name, arguments in running:
+        if name in rule.get('remote_command_of', []):
+            remote = [n for _, words in commands(' '.join(arguments), False)
+                      for n, _, _ in [name_and_arguments(words, [])] if n]
+            if any(n not in rule['then_only'] for n in remote[1:]):
+                return False
+    return True
 
 
 def inner_command(runner, arguments):
@@ -234,8 +283,8 @@ def matches(tool, command, table=None, depth=0):
     a command a runner is handed (cmd /c, bash -c, pwsh -Command, Start-Process) is read as well."""
     table = table or TABLE_RULES
     powershell = tool == 'PowerShell'
-    parsed = [(sep, words, name_and_arguments(words, table['prefixes']))
-              for sep, words in commands(command, powershell)]
+    parsed = [(ops, words, name_and_arguments(words, table['prefixes']))
+              for ops, words in commands(command, powershell)]
     found = []
     for _, words, (name, exe, arguments) in parsed:
         for rule in table['rules']:
@@ -290,13 +339,25 @@ def mode(cwd):
     return 'ask'
 
 
+def asked_where_refused(found):
+    """Whether every id found is one the table asks about even on a machine whose file refuses;
+    ATTACK_GUARD=deny refuses them all the same."""
+    if os.environ.get('ATTACK_GUARD', '').strip().lower() == 'deny':
+        return False
+    return {t for t, _ in found} <= set(TABLE_RULES.get('ask_where_refused_when_only', []))
+
+
 def reason(found, command, decision):
     seen = []
     for technique, words in found:
         if technique not in [t for t, _ in seen]:
             seen.append((technique, words))
-    listed = '、'.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{w}' for t, w in seen)
-    head = f'MITRE ATT&CK の技術に当てはまる形のコマンド。{listed}。'
+    fixes = TABLE_RULES.get('fixes', {})
+    listed = '、'.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{w}' for t, w in seen if t not in fixes)
+    head = f'MITRE ATT&CK の技術に当てはまる形のコマンド：{listed}。' if listed else ''
+    head += ''.join(f'{t}（{TABLE_RULES["techniques"][t]}）：{fixes[t]}' for t, _ in seen if t in fixes)
+    if decision == 'deny' and any(t in fixes for t, _ in seen):
+        return head + 'このマシンでは、エージェントからは実行しない。上の形に直したうえで、要るなら、ユーザーに頼んで、ユーザー自身の端末で 1 行ずつ手で打ってもらう。'
     if decision == 'deny':
         return (head + 'このマシンでは、エージェントからは実行しない。要るなら、ユーザーに頼んで、'
                 f'ユーザー自身の端末で手で打ってもらう：{command.strip()}')
@@ -314,6 +375,8 @@ def main():
         return
     decision = 'deny' if ('!deny', '') in found else mode(data.get('cwd') or os.getcwd())
     found = [f for f in found if f[0] != '!deny']
+    if decision == 'deny' and asked_where_refused(found):
+        decision = 'ask'
     verdict = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': decision,
                                                  'permissionDecisionReason': reason(found, command, decision)}},
                          ensure_ascii=False)
