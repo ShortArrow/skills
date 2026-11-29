@@ -54,6 +54,21 @@ def test_classify():
           hook.classify('hooks/docs-follow-exceptions.txt'), None)
 
 
+def test_a_test_is_neither_wherever_it_lives():
+    """A commit that adds only a test, before the commit that implements and documents it,
+    must pass whatever folder the repository keeps its tests in."""
+    for path in ('.github/scripts/test_editorconfig_check.py', 'src/pkg/parser_test.py', 'src/conftest.py',
+                 'cmd/tool/main_test.go', 'crate/tests/fixtures/run.sh', 'crate/tests/data/case.json',
+                 'web/__tests__/menu.mjs', 'web/test/menu.js', 'web/spec/menu.json',
+                 'web/menu.test.ts', 'web/menu.spec.mjs', 'scripts/Invoke-Run.Tests.ps1'):
+        check(f'{path} is neither', hook.classify(path), None)
+    check('a script beside a test is still a surface', hook.classify('.github/scripts/editorconfig_check.py'), 'surface')
+    check('a hook is still a surface', hook.classify('hooks/attest.py'), 'surface')
+    check('a page under a spec folder is still a document', hook.classify('docs/spec/api.md'), 'document')
+    commit = {'sha': 'f' * 40, 'paths': ['.github/scripts/test_editorconfig_check.py']}
+    check('a test-only commit outside tests/ passes', hook.unfollowed([commit]), [])
+
+
 def test_records_are_never_required_to_follow():
     """clean-docs: a record freezes when written. Touching one does not satisfy the gate."""
     commit = {'sha': 'a' * 40, 'paths': ['hooks/verify-reports.py', 'CHANGELOG.md']}
