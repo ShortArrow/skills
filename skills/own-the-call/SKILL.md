@@ -84,7 +84,7 @@ Only something the user must choose counts against this rule.
 
 The agent asks only on a ground,
 and writes the ground as one line in the ask,
-`Why ask:` or 「聞く根拠：」 followed by which of five it is:
+`Why ask:` or 「聞く根拠：」 followed by which of six it is:
 
 1. **Something that goes out**:
    text for other readers (an issue, a post, a mail), a push to any remote,
@@ -95,10 +95,12 @@ and writes the ground as one line in the ask,
 4. **A fact only the user holds**: where the user wants a thing,
    when it is due, which account, a taste with no evidence either way
 5. **A matter the user put on hold**
+6. **A request only the user's hands can do**: typing a passphrase,
+   signing in, a power switch, a device to plug in or press
 
 Everything else the agent decides, does within its remit, and reports.
 A session restart, copying its own file,
-a file name the repository's conventions settle are none of the five,
+a file name the repository's conventions settle are none of the six,
 and asking about them spends the user's attention on a call the agent was placed to make.
 A ground the ask does not fit is the same failure with a label on it:
 a restart the agent can undo is not ground 2,
@@ -109,6 +111,9 @@ On ground 4 the answer is a fact,
 and the question takes the form `grill-me` gives it.
 For a preference with no evidence either way the agent still states its lean,
 labelled as one, so that silence has a default.
+On ground 6 the user is asked for a step, not a decision,
+so the ask names the step concretely (`! git unlock`, the button, the account) and needs no pick and no cost;
+a command the agent can run itself, a test or a build, is not ground 6.
 On the other grounds the decision is still the agent's and the go-ahead is the user's,
 asked in the shape of a proposal above.
 
@@ -188,7 +193,7 @@ which is the one thing this state is not.
 
 On Claude Code the engineering-skills plugin checks every question before the user sees it.
 A second, small model reads each `AskUserQuestion` call and each closing,
-and tries to show that it asks without a ground line that fits one of the five,
+and tries to show that it asks without a ground line that fits one of the six,
 hands a decision back without the four parts above,
 or puts more than one decision under a single ask.
 A question with no fitting ground comes back to be decided and reported,
