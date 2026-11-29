@@ -77,8 +77,9 @@ Whether a match is refused or asked about is the machine's, never the repository
   matches, or in a clone with a remote URL that matches (case-insensitive globs);
   anything else asks. ATTACK_GUARD_HOSTNAME replaces the host name (tests).
   A command whose ids are all in the table's pass_when_only (a lone ssh or scp, or one
-  followed only by a command that shows a result) passes with no verdict; any other id on
-  the line, or an always_deny one, still decides. ATTACK_GUARD=deny refuses it as well.
+  followed only by a command that shows a result) passes with no verdict where the machine
+  asks, and is asked about where the file refuses; any other id on the line, or an
+  always_deny one, still decides. ATTACK_GUARD=deny refuses it as well.
 
 Reads the hook input on stdin. Prints a deny or ask verdict, or nothing to allow. When the
 guard cannot check the call (the input does not read, the table does not load, matching
@@ -589,9 +590,12 @@ def decide(data):
         return
     refused = ('!deny', '') in found
     found = [f for f in found if f[0] != '!deny']
+    machine = mode(data.get('cwd') or os.getcwd())
     if not refused and passes_alone(found):
-        return
-    decision = 'deny' if refused else mode(data.get('cwd') or os.getcwd())
+        if machine == 'ask':
+            return
+        machine = 'ask'
+    decision = 'deny' if refused else machine
     verdict(decision, reason(found, command, decision))
 
 

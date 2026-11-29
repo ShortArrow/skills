@@ -472,9 +472,12 @@ so it neither splits a command nor hides the ssh after it.
 Both ids are refused on every machine,
 and the reason hands the fix back to the agent to rewrite the line.
 A line in the agreed form, whose only id is T1021.004,
-passes with no verdict on every machine,
-so ssh and scp at the head of a line no longer ask by themselves;
-any other id on the line still decides first:
+passes with no verdict on a machine that asks,
+so ssh and scp at the head of a line no longer ask by themselves there.
+Where the globs in `~/.claude/attack-guard.json` refuse, the same line is asked about,
+because it still sends a key, runs a command on the other machine or reads a file there,
+and a machine is set to refuse so that nothing of that kind runs without the user seeing it.
+Any other id on the line still decides first:
 a claude path, a tunnel (T1572), a key read (T1552.004) and the rest.
 The table's `pass_when_only` lists the ids that pass alone,
 and `ATTACK_GUARD=deny` refuses them as well.
