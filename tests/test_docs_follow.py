@@ -317,6 +317,33 @@ def test_git_dash_c_names_the_repository_judged():
               _decision('git -C "clone" push -u origin feat', base), 'deny')
 
 
+def test_the_branch_named_in_the_push_is_the_one_judged():
+    """`git push origin <branch>` sends <branch>, not the branch checked out: an unsent
+    commit on the open branch does not stop a push of another, and one on the named
+    branch stops it from wherever it is pushed."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as base:
+        clone = _repo_with_a_bare_surface_commit_on_a_new_branch(base)
+        check('pushing main past an unsent surface commit on the open branch passes',
+              _decision('git push origin main', clone), None)
+        check('the same with -u and an explicit destination passes',
+              _decision('git push -u origin main:refs/heads/main', clone), None)
+        subprocess.run(['git', 'switch', '-q', 'main'], cwd=clone, check=True, capture_output=True)
+        check('pushing feat from main is refused', _decision('git push origin feat', clone), 'deny')
+        check('pushing feat to a named destination is refused',
+              _decision('git push -u origin feat:refs/heads/feat', clone), 'deny')
+        check('a forced refspec is judged by its source', _decision('git push origin +feat', clone), 'deny')
+        check('a bare push from main still judges main', _decision('git push', clone), None)
+
+
+def test_a_push_that_only_deletes_sends_no_commit():
+    import tempfile
+    with tempfile.TemporaryDirectory() as base:
+        clone = _repo_with_a_bare_surface_commit_on_a_new_branch(base)
+        check('--delete sends nothing', _decision('git push origin --delete feat', clone), None)
+        check('an empty source deletes', _decision('git push origin :feat', clone), None)
+
+
 def test_non_json_stdin_is_survived():
     proc = subprocess.run([sys.executable, HOOK], input=b'not json', capture_output=True)
     check('no verdict on junk stdin', proc.stdout, b'')
