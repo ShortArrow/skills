@@ -70,6 +70,16 @@ A vendored plugin is left to the procedure above.
 This one lives in a plugin's hooks because it concerns the install,
 which every repository shares.
 
+The same entry runs `hooks/claude-local-exclude.py`,
+which keeps the files Claude Code writes for one machine out of git in whatever repository the session opens:
+`.claude/settings.local.json`, `CLAUDE.local.md` and `.claude/worktrees/`.
+The lines go into the repository's own exclude, the file `git rev-parse --git-path info/exclude` names,
+and not into `.gitignore`, because a `.gitignore` line would itself be committed for everyone.
+A worktree gets the main repository's exclude, which every worktree reads.
+Only missing lines are added;
+a directory outside a work tree, a bare repository and an exclude it cannot write pass in silence.
+`tests/test_claude_local_exclude.py` holds each case.
+
 A fresh clone of this repository needs `git submodule update --init` before the fork can be edited;
 installing the plugins does not.
 

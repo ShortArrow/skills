@@ -97,6 +97,13 @@
                 "shell": "bash",
                 "async": true,
                 "timeout": 600
+              },
+              {
+                "type": "command",
+                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-local-exclude.py\" || true",
+                "shell": "bash",
+                "async": true,
+                "timeout": 30
               }
             ]
           }
