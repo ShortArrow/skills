@@ -334,6 +334,13 @@ so a branch that merged main does not answer for main's commits,
 a bot's dependency bump among them.
 A merge answers only for the lines it wrote itself, its combined diff,
 not for what it took from either side.
+A test is neither a surface nor a document wherever it lives:
+under a folder named `tests`, `test`,
+`__tests__` or `spec` at any depth,
+or named the way a test runner finds it (`test_*.py`, `*_test.go`, `*.test.mjs`, `*.Tests.ps1` and the like),
+so a commit that adds only a failing test goes out ahead of the one that implements and documents it.
+A surface file named like a test, `hooks/test_x.py`,
+leaves the gate by its name.
 
 Three properties make it survivable rather than something switched off within a month:
 

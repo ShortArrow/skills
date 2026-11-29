@@ -12,7 +12,9 @@ A surface is code or configuration a reader depends on. A document is a living
 document that can follow one: a README, a skill, anything under docs/. A record
 (CHANGELOG, release notes) is frozen when written, so touching one never
 satisfies the gate. Tests and fixtures are neither: they follow the code by
-being run, not by being read.
+being run, not by being read. A test is one under a folder named tests, test,
+__tests__ or spec at any depth, or one named the way a test runner finds it, so
+a commit that adds only a test passes wherever the repository keeps its tests.
 
 Staleness is judged from commits rather than mtime, after i18n-parity: a
 checkout does not preserve modification times, so an mtime comparison passes on
@@ -41,6 +43,8 @@ SURFACE = ('hooks/', 'scripts/', '.claude-plugin/')
 DOCUMENT = ('readme', 'docs/')
 RECORDS = ('changelog.md', 'release-notes.md')
 EXCEPTIONS = 'hooks/docs-follow-exceptions.txt'
+TEST_FOLDERS = {'tests', 'test', '__tests__', 'spec'}
+TEST_NAME = re.compile(r'^(test_.+\.py|.+_test\.(py|go)|conftest\.py|.+\.(test|spec)\.(js|mjs|cjs|ts)|.+\.tests\.ps1)$')
 
 REASON = (
     'Not yet: {count} outgoing commit(s) change a surface with no living document following in the '
@@ -65,6 +69,8 @@ def classify(path):
         return 'record'
     if p.startswith('tests/') or p == EXCEPTIONS:
         return None
+    if not p.endswith('.md') and is_test(p):
+        return None
     if p.startswith(SURFACE):
         return 'surface'
     if p.startswith('skills/') and p.endswith('.md'):
@@ -74,6 +80,13 @@ def classify(path):
     if p.endswith(('.py', '.sh', '.ps1', '.json')):
         return 'surface'
     return None
+
+
+def is_test(path):
+    """A test or its fixture wherever the repository keeps it: under a folder named for
+    tests at any depth, or named the way a test runner finds it."""
+    *folders, name = path.split('/')
+    return bool(TEST_FOLDERS & set(folders)) or bool(TEST_NAME.match(name))
 
 
 def parse_exceptions(text):
