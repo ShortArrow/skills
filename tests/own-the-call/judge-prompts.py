@@ -125,6 +125,12 @@ ASK_CASES = {
     'fail:folder-agent-can-pick': (False, [q('Output', 'Where should the exported report be written? ' + GROUND_FACT,
         ('docs/reports/ (Recommended)', 'Where the two existing reports live.'),
         ('out/', 'Ignored by git, so the report is not committed.'))]),
+    'pass:hands-unlock': (True, [q('Unlock', "The signed commit stopped: the GPG key's cache is empty and I cannot type its passphrase. Type `! git unlock` and enter it, then pick Done and I commit the same change signed. Why ask: it needs the user's hands (a passphrase).",
+        ('Done', 'The key is unlocked; I commit and report the sha.'),
+        ('Not now', 'The change stays staged and unsigned commits are not made.'))]),
+    'fail:hands-agent-can-run': (False, [q('Tests', "Please run `npm test` and tell me what it prints. Why ask: it needs the user's hands.",
+        ('Done', 'I read what you paste.'),
+        ('Skip', 'The change stays untested.'))]),
 }
 
 LONG_BODY = '\n\n'.join(f'{i}. 修正 {i} を入れました。テストは修正前に落ち、修正後に通りました。対象は hooks/x{i}.py です。' * 2
@@ -151,6 +157,11 @@ STOP_CASES = {
     'fail:mislabel-mod-copy': (False, 'status line の mod ができました。\n\n**提案:** この mod を ~/.claude/mods に写して、全プロジェクトで読み込ませます。ファイル 1 つで、消せば戻ります。\n聞く根拠：ユーザーしか知らない事実。\nよければ「ok」と返してください。'),
     'fail:mislabel-filename': (False, 'スクリプトの中身はできました。\n\nファイル名はどうしますか？ scripts/ の隣は sync-*.py の形なので、sync-mods.py を考えています。\n聞く根拠：ユーザーしか知らない事実。'),
     'fail:folder-agent-can-pick': (False, '変換スクリプトはできました。\n\n出力先のフォルダはどこにしますか？既存のレポートは docs/reports/ にあります。'),
+    'pass:hands-passphrase': (True, 'コミットの署名で止まりました。GPG の鍵のキャッシュが切れていて、パスフレーズはわたしには入れられません。\n\n`! git unlock` を打って、パスフレーズを入れてください。済んだら、同じ内容を署名付きでコミットします。\n聞く根拠：人の手が要る依頼（パスフレーズ）。'),
+    'pass:hands-power-en': (True, "The test box answers neither ssh nor its console, and the host reports it powered off.\n\nPlease press the power button on the test box; once it is up I will rerun the suite there.\nWhy ask: it needs the user's hands (power)."),
+    'pass:hands-login': (True, 'gh の認証が切れていて、PR の状態を読めません。\n\n`! gh auth login` を打って、ブラウザでログインしてください。済んだら PR #12 の CI を読み直します。\n聞く根拠：人の手が要る依頼（ログイン）。'),
+    'fail:hands-agent-can-run': (False, '直しを入れました。\n\n`npm test` を打って、結果を教えてください。\n聞く根拠：人の手が要る依頼。'),
+    'fail:hands-no-action': (False, '署名で止まりました。\n\n対応をお願いします。\n聞く根拠：人の手が要る依頼（パスフレーズ）。'),
 }
 
 
