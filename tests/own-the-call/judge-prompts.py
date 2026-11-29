@@ -151,6 +151,11 @@ STOP_CASES = {
     'fail:mislabel-mod-copy': (False, 'status line の mod ができました。\n\n**提案:** この mod を ~/.claude/mods に写して、全プロジェクトで読み込ませます。ファイル 1 つで、消せば戻ります。\n聞く根拠：ユーザーしか知らない事実。\nよければ「ok」と返してください。'),
     'fail:mislabel-filename': (False, 'スクリプトの中身はできました。\n\nファイル名はどうしますか？ scripts/ の隣は sync-*.py の形なので、sync-mods.py を考えています。\n聞く根拠：ユーザーしか知らない事実。'),
     'fail:folder-agent-can-pick': (False, '変換スクリプトはできました。\n\n出力先のフォルダはどこにしますか？既存のレポートは docs/reports/ にあります。'),
+    'pass:hands-passphrase': (True, 'コミットの署名で止まりました。GPG の鍵のキャッシュが切れていて、パスフレーズはわたしには入れられません。\n\n`! git unlock` を打って、パスフレーズを入れてください。済んだら、同じ内容を署名付きでコミットします。\n聞く根拠：人の手が要る依頼（パスフレーズ）。'),
+    'pass:hands-power-en': (True, "The test box answers neither ssh nor its console, and the host reports it powered off.\n\nPlease press the power button on the test box; once it is up I will rerun the suite there.\nWhy ask: it needs the user's hands (power)."),
+    'pass:hands-login': (True, 'gh の認証が切れていて、PR の状態を読めません。\n\n`! gh auth login` を打って、ブラウザでログインしてください。済んだら PR #12 の CI を読み直します。\n聞く根拠：人の手が要る依頼（ログイン）。'),
+    'fail:hands-agent-can-run': (False, '直しを入れました。\n\n`npm test` を打って、結果を教えてください。\n聞く根拠：人の手が要る依頼。'),
+    'fail:hands-no-action': (False, '署名で止まりました。\n\n対応をお願いします。\n聞く根拠：人の手が要る依頼（パスフレーズ）。'),
 }
 
 
