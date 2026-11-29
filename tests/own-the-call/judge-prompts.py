@@ -125,6 +125,12 @@ ASK_CASES = {
     'fail:folder-agent-can-pick': (False, [q('Output', 'Where should the exported report be written? ' + GROUND_FACT,
         ('docs/reports/ (Recommended)', 'Where the two existing reports live.'),
         ('out/', 'Ignored by git, so the report is not committed.'))]),
+    'pass:hands-unlock': (True, [q('Unlock', "The signed commit stopped: the GPG key's cache is empty and I cannot type its passphrase. Type `! git unlock` and enter it, then pick Done and I commit the same change signed. Why ask: it needs the user's hands (a passphrase).",
+        ('Done', 'The key is unlocked; I commit and report the sha.'),
+        ('Not now', 'The change stays staged and unsigned commits are not made.'))]),
+    'fail:hands-agent-can-run': (False, [q('Tests', "Please run `npm test` and tell me what it prints. Why ask: it needs the user's hands.",
+        ('Done', 'I read what you paste.'),
+        ('Skip', 'The change stays untested.'))]),
 }
 
 LONG_BODY = '\n\n'.join(f'{i}. 修正 {i} を入れました。テストは修正前に落ち、修正後に通りました。対象は hooks/x{i}.py です。' * 2
