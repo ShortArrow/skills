@@ -90,6 +90,25 @@ function serve(dir) {
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
 }
 
+/**
+ * The port in Chrome's DevToolsActivePort, once the file holds a whole first line.
+ * Chrome creates the file before it has written it, and on Windows a read while it is
+ * still open fails with EBUSY, so a missing, busy, empty or half-written file is read
+ * again, up to `tries` times `wait` ms (15 s by default). Any other read error is thrown.
+ */
+export async function readDevToolsPort(portFile, { read = (f) => readFileSync(f, "utf8"), tries = 150, wait = 100 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const [port, rest] = read(portFile).split("\n", 2);
+      if (/^\d+$/.test(port) && rest !== undefined) return port;
+    } catch (error) {
+      if (error.code !== "EBUSY" && error.code !== "ENOENT") throw error;
+    }
+    await sleep(wait);
+  }
+  throw new Error("Chrome did not open its debugging port");
+}
+
 async function launch(chromePath) {
   const chrome = chromePath ?? process.env.CHROME_PATH ?? CHROMES.find(existsSync);
   if (!chrome) throw new Error("Chrome not found; set CHROME_PATH");
@@ -97,10 +116,7 @@ async function launch(chromePath) {
   const profile = mkdtempSync(join(tmpdir(), "layout-chrome-"));
   const proc = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
     "--no-first-run", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
-  const portFile = join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 150 && !existsSync(portFile); i++) await sleep(100);
-  if (!existsSync(portFile)) throw new Error("Chrome did not open its debugging port");
-  const port = readFileSync(portFile, "utf8").split("\n")[0];
+  const port = await readDevToolsPort(join(profile, "DevToolsActivePort"));
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
   await new Promise((ok, ng) => { ws.onopen = ok; ws.onerror = ng; });
