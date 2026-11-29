@@ -322,7 +322,11 @@ a hook, a script, the marketplace — and no living document changed with it.
 It reads the repository the push runs in,
 following a `cd` earlier on the line and git's `-C`,
 not the directory the session sits in.
-An outgoing commit is one the upstream lacks, or,
+It judges what the push sends:
+a push that names a branch or a refspec sends its source side,
+whatever branch is checked out, and one that only deletes sends nothing.
+A push that names none sends the branch checked out,
+and its outgoing commit is one the upstream lacks, or,
 on a branch with no upstream yet, one no remote has,
 so the first push of a new branch is judged too.
 A commit a branch of the remote already has is not outgoing,

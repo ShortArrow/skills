@@ -21,8 +21,9 @@ as a full commit sha in docs-follow-exceptions.txt, never as a path — a path
 would be a permanent hole, while a sha stops matching as soon as the next commit
 touches the file.
 
-A branch with no upstream is judged by the commits no remote has yet, and
-`git -C <dir> push` by <dir>. An unreadable repository lets the call through. The gate is a check on the agent,
+A push is judged by what it sends: the source side of each refspec it names,
+or the branch checked out when it names none. A branch with no upstream is
+judged by the commits no remote has yet, and `git -C <dir> push` by <dir>. An unreadable repository lets the call through. The gate is a check on the agent,
 not a lock on the user.
 """
 import json
@@ -207,12 +208,70 @@ def git(cwd, *args):
     return proc.stdout
 
 
-def outgoing(cwd):
+PUSH_VALUE_OPTIONS = ('--repo', '-o', '--push-option', '--receive-pack', '--exec')
+
+
+def pushed_sources(args):
+    """(remote, sources) for the words after `push`: the remote it names, and the
+    rev-list arguments for what it sends.
+
+    sources is None when no refspec is named, so the push sends the branch checked
+    out; it is empty when the push only deletes (`--delete`, `:branch`). A refspec is
+    judged by its source side, without a leading `+`."""
+    positional, every, deleting = [], None, False
+    words = list(args)
+    while words:
+        word = words.pop(0)
+        if word == '--':
+            positional += words
+            break
+        if word.startswith('-') and len(word) > 1:
+            name = word.split('=', 1)[0]
+            if name in ('--all', '--branches'):
+                every = '--branches'
+            elif name == '--mirror':
+                every = '--all'
+            elif name == '--tags' and not every:
+                every = '--tags'
+            elif name in ('-d', '--delete'):
+                deleting = True
+            elif '=' not in word and name in PUSH_VALUE_OPTIONS and words:
+                words.pop(0)
+            continue
+        positional.append(word)
+    remote, refspecs = (positional[0] if positional else None), positional[1:]
+    if deleting:
+        return remote, []
+    if every:
+        return remote, [every]
+    if not refspecs:
+        return remote, None
+    sources = []
+    for spec in refspecs:
+        source = spec.lstrip('+').split(':', 1)[0]
+        if '*' in source:
+            sources.append('--glob=' + (source if source.startswith('refs/') else 'refs/heads/' + source))
+        elif source:
+            sources.append(source)
+    return remote, sources
+
+
+def outgoing(cwd, args=()):
     """The commits a push would send, newest first, each with the paths it touched.
 
+    `args` are the words after `push`. A push that names a refspec sends its source,
+    whatever branch is checked out; one that names none sends the branch checked out.
     Without an upstream, as on a branch's first push, that is every commit no
     remote has yet. A commit any branch of the remote already has is not sent,
     so it is left out: a branch that merged main does not answer for main's commits."""
+    remote, sources = pushed_sources(args)
+    if sources is not None:
+        if not sources:
+            return []
+        known = git(cwd, 'remote').split()
+        exclude = f'--remotes={remote}' if remote in known else '--remotes'
+        shas = git(cwd, 'rev-list', *sources, '--not', exclude, '--').split()
+        return [{'sha': sha, 'paths': commit_paths(cwd, sha)} for sha in shas]
     try:
         upstream = git(cwd, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}').strip()
         branch = git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
@@ -273,10 +332,11 @@ def main():
         command = (payload.get('tool_input') or {}).get('command') or ''
         if not PUSH.search(command):
             return
-        cwd = push_target(command, payload.get('cwd') or os.getcwd())
-        if cwd is None:
+        found = first_push(command, payload.get('cwd') or os.getcwd())
+        if found is None:
             return
-        commits = outgoing(cwd)
+        cwd, args = found
+        commits = outgoing(cwd, args)
         excused = exceptions(cwd)
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
         return
