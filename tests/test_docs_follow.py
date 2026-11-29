@@ -78,6 +78,19 @@ def test_contributing_is_a_document_wherever_github_reads_it():
     check('a script with the root CONTRIBUTING.md passes', hook.unfollowed([commit]), [])
 
 
+def test_a_json_file_is_a_surface_only_where_claude_code_or_a_hook_reads_it():
+    """Editor settings and a package manifest change nothing a reader of this catalogue
+    depends on; a final newline added to .vscode/extensions.json must not stop a push."""
+    for path in ('.vscode/extensions.json', '.vscode/settings.json', 'package.json', 'package-lock.json',
+                 'tsconfig.json', '.devcontainer/devcontainer.json', 'web/app/config.json'):
+        check(f'{path} is neither', hook.classify(path), None)
+    for path in ('.claude-plugin/marketplace.json', 'plugins/x/.claude-plugin/plugin.json', 'plugins/x/hooks/hooks.json',
+                 'hooks/pins.json', '.claude/settings.json', '.mcp.json', 'scripts/table.json'):
+        check(f'{path} is a surface', hook.classify(path), 'surface')
+    commit = {'sha': '8' * 40, 'paths': ['.vscode/extensions.json']}
+    check('a newline added to an editor setting passes', hook.unfollowed([commit]), [])
+
+
 def test_records_are_never_required_to_follow():
     """clean-docs: a record freezes when written. Touching one does not satisfy the gate."""
     commit = {'sha': 'a' * 40, 'paths': ['hooks/verify-reports.py', 'CHANGELOG.md']}
@@ -377,8 +390,8 @@ def test_non_json_stdin_is_survived():
 def test_commits_a_remote_already_has_are_not_judged():
     """A pull request branch that merged origin/main must not answer for main's commits.
 
-    Main gained a dependency bump (package.json, a surface, no document, as a bot
-    writes it); the branch merged main and adds a documented change of its own.
+    Main gained a pin bump (a hook's requirements in hooks/, a surface, no document, as a
+    bot writes it); the branch merged main and adds a documented change of its own.
     Only the branch's own commit and the merge go out; the bump is already on the remote.
     """
     import tempfile
@@ -408,7 +421,7 @@ def test_commits_a_remote_already_has_are_not_judged():
         run(clone, 'commit', '-q', '-m', 'feature with its document')
         run(clone, 'push', '-q', '-u', 'origin', 'feat')
         run(base, 'clone', '-q', remote, bot)
-        write(bot, 'package.json', '{"dependencies": {"left-pad": "1.3.1"}}\n')
+        write(bot, 'hooks/pins.json', '{"left-pad": "1.3.1"}\n')
         run(bot, 'add', '-A')
         run(bot, 'commit', '-q', '-m', 'build(deps): bump left-pad')
         bump = run(bot, 'rev-parse', 'HEAD')
