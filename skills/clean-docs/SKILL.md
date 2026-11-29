@@ -319,6 +319,8 @@ because a surface change and the document that describes it are each correct alo
 and nothing before the push compares them.
 `hooks/docs-follow.py` refuses `git push` while an outgoing commit changes a surface — a skill body,
 a hook, a script, the marketplace — and no living document changed with it.
+A living document here is a README, a CONTRIBUTING.md wherever it sits,
+a skill body or a page under `docs/`.
 It reads the repository the push runs in,
 following a `cd` earlier on the line and git's `-C`,
 not the directory the session sits in.
