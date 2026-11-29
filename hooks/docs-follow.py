@@ -9,7 +9,7 @@ surface change and its documentation are correct separately and wrong together.
                      marketplace) and no living document changed with it.
 
 A surface is code or configuration a reader depends on. A document is a living
-document that can follow one: a README, a skill, anything under docs/. A record
+document that can follow one: a README, a CONTRIBUTING, a skill, anything under docs/. A record
 (CHANGELOG, release notes) is frozen when written, so touching one never
 satisfies the gate. Tests and fixtures are neither: they follow the code by
 being run, not by being read. A test is one under a folder named tests, test,
@@ -40,7 +40,7 @@ PUSH = re.compile(r'\bgit\b(?:\s+(?:-[cC]\s+\S+|-(?![cC]\s|-)[\w-]+(?:=\S+)?|--[
 FULL_SHA = re.compile(r'^([0-9a-f]{40})\s+(\S.*)$')
 
 SURFACE = ('hooks/', 'scripts/', '.claude-plugin/')
-DOCUMENT = ('readme', 'docs/')
+DOCUMENT = ('readme', 'docs/', 'contributing')
 RECORDS = ('changelog.md', 'release-notes.md')
 EXCEPTIONS = 'hooks/docs-follow-exceptions.txt'
 TEST_FOLDERS = {'tests', 'test', '__tests__', 'spec'}

@@ -69,6 +69,15 @@ def test_a_test_is_neither_wherever_it_lives():
     check('a test-only commit outside tests/ passes', hook.unfollowed([commit]), [])
 
 
+def test_contributing_is_a_document_wherever_github_reads_it():
+    """Many repositories keep their developer rules in a CONTRIBUTING.md at the root or in
+    .github/, and a commit that changes a script and that file is documented."""
+    for path in ('CONTRIBUTING.md', '.github/CONTRIBUTING.md', 'docs/CONTRIBUTING.md'):
+        check(f'{path} is a document', hook.classify(path), 'document')
+    commit = {'sha': '9' * 40, 'paths': ['.github/scripts/editorconfig_check.py', 'CONTRIBUTING.md']}
+    check('a script with the root CONTRIBUTING.md passes', hook.unfollowed([commit]), [])
+
+
 def test_records_are_never_required_to_follow():
     """clean-docs: a record freezes when written. Touching one does not satisfy the gate."""
     commit = {'sha': 'a' * 40, 'paths': ['hooks/verify-reports.py', 'CHANGELOG.md']}
