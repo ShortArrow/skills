@@ -167,6 +167,12 @@ def push_target(command, cwd, windows=os.name == 'nt'):
     move the push elsewhere, and the commits to read are that repository's. None
     when the line has no push or names a place this cannot follow (`cd -`).
     """
+    found = first_push(command, cwd, windows)
+    return found[0] if found else None
+
+
+def first_push(command, cwd, windows=os.name == 'nt'):
+    """(directory, words after `push`) for the first `git push` in `command`, or None."""
     here = os.path.normpath(cwd)
     for words in _simple_commands(command):
         while words and ASSIGNMENT.match(words[0]):
@@ -190,7 +196,7 @@ def push_target(command, cwd, windows=os.name == 'nt'):
                 if option == '-C':
                     where = _move(where, value, windows)
         if rest and rest[0] == 'push':
-            return where
+            return where, rest[1:]
     return None
 
 
