@@ -121,12 +121,22 @@ A commit that another remote tracks counts as published when GitHub shows it in 
 So does the commit where the tip's history meets it,
 which holds the older files of a branch started before the upstream moved on.
 A file of the tip the same, at the same path, as in either is not read,
-and neither is the history they hold;
-a line or a file the fork adds is read as before.
+and neither is the history they hold.
+A file that differs is read whole, as before,
+so a name the upstream already had in a file the fork changed still refuses the push,
+and goes in `info/repo-names-allowed` if it is not a leak.
+The repository pushed to is never an upstream.
+It is told apart by its GitHub owner and name,
+not by the remote's name,
+so a push to a URL or a second remote for the same repository does not count as one.
 A tracking ref is a local file anyone at the clone can point anywhere,
 which is why GitHub is asked and the ref alone is not trusted.
-A remote outside GitHub, a private one,
-a commit GitHub does not have and a GitHub that cannot be asked all leave the whole tree to be read.
+A destination that is not a GitHub URL,
+such as a host alias from `~/.ssh/config`, gives no upstream at all.
+So does a remote registered under such an alias,
+a remote outside GitHub, a private one,
+a commit GitHub does not have and a GitHub that cannot be asked:
+the whole tree is read.
 
 ## Sources
 
