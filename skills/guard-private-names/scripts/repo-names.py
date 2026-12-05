@@ -14,6 +14,19 @@ name that is one listed word is not checked, being an ordinary word. Matches are
 whole words, in the tree of every pushed tip, in the lines every other pushed
 commit adds, and in the message of every pushed commit and annotated tag.
 
+In a fork, what a public upstream already published is not the push's to answer
+for. A commit another remote tracks counts as published when GitHub shows it in
+that repository and the repository is public, and so does where the tip's history
+meets it. A file of the tip the same, at the same path, as in either is left out
+of the tree, and the history they hold is left out of the lines. A file that
+differs is read whole, so a name the upstream already had in a file the fork
+changed still refuses the push. The repository pushed to is never an upstream: it
+is told apart by its GitHub owner and name, so a push to a URL or a second remote
+for it does not count. A destination that is not a GitHub URL, such as an ssh host
+alias, gives no upstream at all, and so do a remote that is not a GitHub URL, a
+private one, a commit GitHub does not have and a GitHub that cannot be asked: the
+whole tree is checked.
+
 The private Host and HostName values of ~/.ssh/config join the names: an alias
 with no dot, a name ending in .local, .lan, .internal, .home or .ts.net, or an
 address; lines with * or ? are skipped. Every IPv4 address is refused too,
@@ -53,6 +66,9 @@ IPV4_GREP = r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}'
 PASSED_NETWORKS = [ipaddress.ip_network(n) for n in
                    ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '127.0.0.0/8')]
 INTERNAL_SUFFIXES = ('.local', '.lan', '.internal', '.home', '.ts.net')
+GITHUB_URL = re.compile(r'^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+                        r'([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$')
+GREP_PATH_CHARACTERS = 8000
 
 
 class ScanFailed(Exception):
@@ -262,15 +278,106 @@ def _hits(matcher, ordered, text):
         yield match.start(), ordered[int(match.lastgroup[1:])]
 
 
-def _scan_tree(repo, sha, finders):
-    """Hits in the tree at sha: each finder is (git grep options, patterns, text -> (start, value, kind))."""
+def github_repository(url):
+    """(owner, name) of a GitHub remote URL, or None for any other URL."""
+    match = GITHUB_URL.match((url or '').strip())
+    return match.groups() if match else None
+
+
+def _same_repository(a, b):
+    return a is not None and b is not None and tuple(x.lower() for x in a) == tuple(x.lower() for x in b)
+
+
+def _answers(out, count):
+    """The r0..r{count-1} objects of a GraphQL answer; empty dicts where the shape is anything else."""
+    try:
+        data = json.loads(out)
+    except ValueError:
+        data = None
+    data = data.get('data') if isinstance(data, dict) else None
+    data = data if isinstance(data, dict) else {}
+    return [a if isinstance(a := data.get(f'r{i}'), dict) else {} for i in range(count)]
+
+
+def public_bases(repo, pushed, run=run, url=''):
+    """Commits the other remotes track that GitHub shows in a public repository.
+
+    pushed is the remote the push names, a remote's name or a URL, and url the URL
+    it goes to. The destination is told apart by its GitHub owner and name, not by
+    the remote's name, so a push to a URL or a second remote for the same repository
+    is not its own upstream; a destination that is not a GitHub URL gives no base.
+    A tracking ref is a local file anyone at this clone can point anywhere, so a
+    commit counts only when GitHub answers that the repository is public and holds
+    that commit; any other answer, or none, leaves it out."""
+    destination = github_repository(url or _git(repo, 'remote', 'get-url', pushed, ok=(0, 2)) or pushed)
+    if not destination:
+        return []
+    bases = []
+    for remote in _git(repo, 'remote').split():
+        if remote == pushed:
+            continue
+        where = github_repository(_git(repo, 'remote', 'get-url', remote, ok=(0, 2)))
+        if not where or _same_repository(where, destination):
+            continue
+        tips = sorted(set(_git(repo, 'for-each-ref', '--format=%(objectname)', f'refs/remotes/{remote}/').split()))
+        if not tips:
+            continue
+        owner, name = where
+        fields = ' '.join(f'r{i}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) '
+                          f'{{ isPrivate object(oid: {json.dumps(tip)}) {{ oid }} }}' for i, tip in enumerate(tips))
+        try:
+            out = run('gh', 'api', 'graphql', '-f', f'query={{ {fields} }}')
+        except NamesUnknown:
+            continue
+        for tip, answer in zip(tips, _answers(out, len(tips))):
+            held = answer.get('object')
+            if answer.get('isPrivate') is False and isinstance(held, dict) and held.get('oid') == tip:
+                bases.append(tip)
+    return bases
+
+
+def _changed_paths(repo, sha, bases):
+    """Paths of the tree at sha that differ from every base and from where sha's history
+    meets it; None when there is no base.
+
+    The meeting point is an ancestor of a published commit, so it is published too: a
+    branch started before the upstream moved on holds the upstream's older files."""
+    paths = None
+    for base in bases:
+        for published in {base, _git(repo, 'merge-base', base, sha, ok=(0, 1)).strip()} - {''}:
+            changed = set(_git(repo, 'diff', '--name-only', '--no-renames', '-z', published, sha).split('\0')) - {''}
+            paths = changed if paths is None else paths & changed
+    return paths
+
+
+def _batches(items, characters):
+    """items in runs whose joined length stays under characters, so a command line fits on
+    Windows (32767 characters); an item longer than that goes alone."""
+    batches, batch, size = [], [], 0
+    for item in items:
+        if batch and size + len(item) + 3 > characters:
+            batches.append(batch)
+            batch, size = [], 0
+        batch.append(item)
+        size += len(item) + 3
+    return batches + [batch] if batch else batches
+
+
+def _scan_tree(repo, sha, finders, paths=None):
+    """Hits in the tree at sha, or in those of its paths given: each finder is
+    (git grep options, patterns, text -> (start, value, kind))."""
+    if paths is None:
+        specs = [[]]
+    else:
+        specs = _batches([f':(literal){p}' for p in sorted(paths)], GREP_PATH_CHARACTERS)
     found = []
     for options, patterns, find in finders:
         with tempfile.NamedTemporaryFile('w', delete=False, encoding='utf-8', suffix='.txt') as handle:
             handle.write(patterns + '\n')
             pattern_file = handle.name
         try:
-            out = _git(repo, 'grep', '-n', '-I', *options, '-f', pattern_file, sha, '--', ok=(0, 1))
+            out = ''.join(_git(repo, 'grep', '-n', '-I', *options, '-f', pattern_file, sha, '--', *spec, ok=(0, 1))
+                          for spec in specs)
         finally:
             os.unlink(pattern_file)
         for line in out.splitlines():
@@ -313,21 +420,24 @@ def _finders(names, words, allowed):
     return finders
 
 
-def scan(repo, pushes, names, remote, words=frozenset(), allowed=frozenset()):
+def scan(repo, pushes, names, remote, words=frozenset(), allowed=frozenset(), bases=()):
     """Every hit in what the pushes would send: each tip's tree, and the lines other new commits add.
 
     IPv4 addresses are checked beside the names, less those that name no
-    machine, the allowed ones and those already among the names."""
+    machine, the allowed ones and those already among the names. Files the same
+    as in a base, and the history a base holds, are left out (public_bases)."""
     finders = _finders(names, words, allowed)
     found = []
     for _, local, _, remote_sha in pushes:
         if local == ZERO:
             continue
-        found += _scan_tree(repo, local, finders)
+        paths = _changed_paths(repo, local, bases)
+        if paths is None or paths:
+            found += _scan_tree(repo, local, finders, paths)
         if remote_sha == ZERO or not _is_commit(repo, remote_sha):
-            commits = _git(repo, 'rev-list', local, '--not', f'--remotes={remote}').split()
+            commits = _git(repo, 'rev-list', local, '--not', f'--remotes={remote}', *bases).split()
         else:
-            commits = _git(repo, 'rev-list', f'{remote_sha}..{local}').split()
+            commits = _git(repo, 'rev-list', f'{remote_sha}..{local}', *(f'^{b}' for b in bases)).split()
         if _git(repo, 'cat-file', '-t', local).strip() == 'tag':
             body = _git(repo, 'cat-file', 'tag', local).partition('\n\n')[2]
             found += _scan_message(body, local, '(tag message)', finders)
@@ -415,8 +525,9 @@ def main(argv):
     names = {**_ssh_kinds(), **names}
     try:
         allowed, allowed_path = _allowed(repo)
-        found = scan(repo, parse_pushes(sys.stdin.read()), drop(names, allowed, url), remote or 'origin',
-                     load_words(), allowed)
+        remote = remote or 'origin'
+        found = scan(repo, parse_pushes(sys.stdin.read()), drop(names, allowed, url), remote,
+                     load_words(), allowed, public_bases(repo, remote, url=url))
     except ScanFailed as error:
         print(f'pre-push: refused. What the push would send could not be read ({error}).\n'
               'Nothing is passed unchecked.', file=sys.stderr)
