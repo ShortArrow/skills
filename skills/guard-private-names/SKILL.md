@@ -116,6 +116,18 @@ since they carry the branch and repository merged.
 Where the remote's tip was never fetched, as before a force push,
 every pushed commit not on the remote's branches is read.
 
+In a fork, what the public upstream already published is not the push's to answer for.
+A commit that another remote tracks counts as published when GitHub shows it in that repository and the repository is public.
+So does the commit where the tip's history meets it,
+which holds the older files of a branch started before the upstream moved on.
+A file of the tip the same, at the same path, as in either is not read,
+and neither is the history they hold;
+a line or a file the fork adds is read as before.
+A tracking ref is a local file anyone at the clone can point anywhere,
+which is why GitHub is asked and the ref alone is not trusted.
+A remote outside GitHub, a private one,
+a commit GitHub does not have and a GitHub that cannot be asked all leave the whole tree to be read.
+
 ## Sources
 
 - Git 2.50.1, githooks(5),
