@@ -534,3 +534,92 @@ def test_a_fork_behind_its_upstream_is_not_refused_for_an_older_upstream_file(tm
     newer = git(f, 'rev-parse', 'refs/remotes/upstream/main')
     found = hook.scan(str(f), [('refs/heads/b', tip, 'refs/heads/b', ZERO)], NAMES, 'origin', bases=[newer])
     assert found == []
+
+
+# --- the push's own destination, long path lists, odd answers, and main
+
+def test_a_push_to_a_url_does_not_count_its_own_repository_as_upstream(tmp_path):
+    r, tip = upstream_at(tmp_path)
+    git(r, 'update-ref', 'refs/remotes/origin/main', tip)
+    asked = []
+
+    def run(*args):
+        asked.append(' '.join(args))
+        return '{"data":{"r0":{"isPrivate":false,"object":{"oid":"%s"}}}}' % tip
+    bases = hook.public_bases(str(r), 'https://github.com/someone/winget-pkgs.git', run,
+                              url='https://github.com/someone/winget-pkgs.git')
+    assert bases == [tip]
+    assert len(asked) == 1 and 'someone' not in asked[0]
+
+
+def test_a_second_name_for_the_repository_pushed_to_is_not_upstream(tmp_path):
+    r = repo(tmp_path)
+    tip = commit(r, {'a.md': 'clean\n'})
+    git(r, 'remote', 'add', 'origin', 'https://github.com/someone/winget-pkgs.git')
+    git(r, 'remote', 'add', 'mine', 'git@github.com:Someone/winget-pkgs.git')
+    git(r, 'update-ref', 'refs/remotes/mine/master', tip)
+
+    def run(*args):
+        raise AssertionError(f'asked: {args}')
+    assert hook.public_bases(str(r), 'origin', run, url='https://github.com/someone/winget-pkgs.git') == []
+
+
+def test_a_destination_that_is_not_a_github_url_gives_no_upstream(tmp_path):
+    r, tip = upstream_at(tmp_path)
+
+    def run(*args):
+        raise AssertionError(f'asked: {args}')
+    assert hook.public_bases(str(r), 'origin', run, url='gh-alias:someone/winget-pkgs') == []
+
+
+def fast_import(r, script):
+    subprocess.run(['git', 'fast-import', '--quiet'], cwd=r, input=script.encode('utf-8'), check=True,
+                   capture_output=True)
+
+
+def test_a_fork_with_many_long_changed_paths_is_scanned_without_failing(tmp_path):
+    """Two hundred paths of two hundred characters overflow Windows' 32767-character command line."""
+    r = repo(tmp_path)
+    paths = [('d' * 120) + f'/{i:03d}' + ('f' * 80) + '.yaml' for i in range(300)]
+
+    def tree(text_of):
+        return ''.join(f'M 100644 inline {p}\ndata {len(text_of(p).encode())}\n{text_of(p)}\n' for p in paths)
+    who = 'committer t <t@example.com> 0 +0000\n'
+    fast_import(r, f'commit refs/heads/up\n{who}data 2\nup\n{tree(lambda p: "x")}\n'
+                   f'commit refs/heads/main\n{who}data 3\nme\nfrom refs/heads/up\n'
+                   f'{tree(lambda p: "hiddenrepo" if p == paths[7] else "y")}\n')
+    base, tip = git(r, 'rev-parse', 'refs/heads/up'), git(r, 'rev-parse', 'refs/heads/main')
+    found = hook.scan(str(r), [('refs/heads/main', tip, 'refs/heads/main', base)], NAMES, 'origin', bases=[base])
+    assert {(x['path'], x['id']) for x in found} == {(paths[7], ident('hiddenrepo'))}
+
+
+import pytest
+
+
+@pytest.mark.parametrize('answer', ['not json', '[1]', '"text"', '{"data":"text"}', '{"data":{"r0":"text"}}',
+                                    '{"data":{"r0":{"isPrivate":false,"object":"text"}}}'])
+def test_an_answer_of_an_unexpected_shape_gives_no_upstream(tmp_path, answer):
+    r, tip = upstream_at(tmp_path)
+    assert hook.public_bases(str(r), 'origin', graphql(answer)) == []
+
+
+def test_main_hands_the_pushed_remote_and_url_to_the_upstream_check(tmp_path, monkeypatch):
+    import io
+    import sys
+    base, f = fork(tmp_path)
+    tip = commit(f, {'manifests/m/mine/b.yaml': 'clean\n'})
+    calls = []
+
+    def bases(repo, remote, run=None, url=''):
+        calls.append((remote, url))
+        return answer
+    monkeypatch.setattr(hook, 'load_names', lambda: dict(NAMES))
+    monkeypatch.setattr(hook, '_ssh_kinds', lambda: {})
+    monkeypatch.setattr(hook, 'public_bases', bases)
+    monkeypatch.chdir(f)
+    push = f'refs/heads/b {tip} refs/heads/b {ZERO}\n'
+    argv = ['repo-names.py', 'origin', 'https://github.com/someone/fork.git']
+    for answer, expected in (([base], 0), ([], 1)):
+        monkeypatch.setattr(sys, 'stdin', io.StringIO(push))
+        assert hook.main(argv) == expected
+    assert calls == [('origin', 'https://github.com/someone/fork.git')] * 2
