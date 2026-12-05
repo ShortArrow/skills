@@ -413,3 +413,124 @@ def test_an_ssh_config_name_in_the_pushed_tree_is_refused_by_id(tmp_path):
 def test_an_ssh_config_name_in_the_allow_file_passes():
     assert hook.drop({'qzxbox': 'ssh', 'secretproj': 'private'}, allowed={'QZXBOX'}, own='') == {
         'secretproj': 'private'}
+
+
+# --- a fork: what its upstream already published is not the push's to answer for
+
+def fork(tmp_path):
+    """(upstream tip, fork clone): upstream publishes a manifest naming another author's
+    tool, which is also the name of a ghq clone, and the fork tracks it as `upstream`."""
+    (tmp_path / 'up').mkdir()
+    up = repo(tmp_path / 'up')
+    base = commit(up, {'manifests/j/jdx/secretproj/a.yaml': 'name: secretproj\n',
+                       'manifests/o/other/c.yaml': 'x\n'})
+    clone = tmp_path / 'fork'
+    git(tmp_path, 'clone', '-q', '-o', 'upstream', str(up), str(clone))
+    return base, clone
+
+
+NAMES = {'secretproj': 'ghq', 'hiddenrepo': 'private'}
+
+
+def test_a_fork_is_not_refused_for_a_name_in_a_file_the_same_as_upstream(tmp_path):
+    base, f = fork(tmp_path)
+    tip = commit(f, {'manifests/m/mine/b.yaml': 'clean\n'})
+    found = hook.scan(str(f), [('refs/heads/b', tip, 'refs/heads/b', ZERO)], NAMES, 'origin', bases=[base])
+    assert found == []
+
+
+def test_a_fork_is_refused_for_a_private_name_in_a_line_it_added_to_an_upstream_file(tmp_path):
+    base, f = fork(tmp_path)
+    tip = commit(f, {'manifests/o/other/c.yaml': 'x\nhiddenrepo\n'})
+    found = hook.scan(str(f), [('refs/heads/b', tip, 'refs/heads/b', ZERO)], NAMES, 'origin', bases=[base])
+    assert found and {(x['path'], x['id']) for x in found} == {('manifests/o/other/c.yaml', ident('hiddenrepo'))}
+
+
+def test_a_fork_is_refused_for_a_private_name_in_a_file_upstream_does_not_have(tmp_path):
+    base, f = fork(tmp_path)
+    tip = commit(f, {'manifests/m/mine/d.yaml': 'hiddenrepo\n'})
+    found = hook.scan(str(f), [('refs/heads/b', tip, 'refs/heads/b', ZERO)], NAMES, 'origin', bases=[base])
+    assert found and {(x['path'], x['id']) for x in found} == {('manifests/m/mine/d.yaml', ident('hiddenrepo'))}
+
+
+def test_a_repository_that_is_not_a_fork_has_no_bases_and_asks_github_nothing(tmp_path):
+    r = repo(tmp_path)
+    tip = commit(r, {'a.md': 'secretproj\n'})
+    git(r, 'remote', 'add', 'origin', 'https://github.com/someone/thing.git')
+    git(r, 'update-ref', 'refs/remotes/origin/main', tip)
+
+    def run(*args):
+        raise AssertionError(f'asked: {args}')
+    assert hook.public_bases(str(r), 'origin', run) == []
+    found = hook.scan(str(r), [('refs/heads/main', tip, 'refs/heads/main', ZERO)], NAMES, 'origin', bases=[])
+    assert [x['id'] for x in found] == [ident('secretproj')]
+
+
+def upstream_at(tmp_path, url='https://github.com/microsoft/winget-pkgs.git'):
+    r = repo(tmp_path)
+    tip = commit(r, {'a.md': 'clean\n'})
+    git(r, 'remote', 'add', 'origin', 'https://github.com/someone/winget-pkgs.git')
+    git(r, 'remote', 'add', 'upstream', url)
+    git(r, 'update-ref', 'refs/remotes/upstream/master', tip)
+    return r, tip
+
+
+def graphql(answer):
+    return run_returning({'gh api graphql': answer})
+
+
+def test_an_upstream_commit_github_shows_in_a_public_repository_is_a_base(tmp_path):
+    r, tip = upstream_at(tmp_path)
+    run = graphql('{"data":{"r0":{"isPrivate":false,"object":{"oid":"%s"}}}}' % tip)
+    assert hook.public_bases(str(r), 'origin', run) == [tip]
+
+
+def test_an_upstream_that_is_private_is_not_a_base(tmp_path):
+    r, tip = upstream_at(tmp_path)
+    run = graphql('{"data":{"r0":{"isPrivate":true,"object":{"oid":"%s"}}}}' % tip)
+    assert hook.public_bases(str(r), 'origin', run) == []
+
+
+def test_a_tracking_ref_set_to_a_commit_github_does_not_have_is_not_a_base(tmp_path):
+    r, tip = upstream_at(tmp_path)
+    run = graphql('{"data":{"r0":{"isPrivate":false,"object":null}}}')
+    assert hook.public_bases(str(r), 'origin', run) == []
+
+
+def test_when_github_cannot_be_asked_there_is_no_base(tmp_path):
+    r, tip = upstream_at(tmp_path)
+    run = run_returning({'gh api graphql': hook.NamesUnknown('gh: not logged in')})
+    assert hook.public_bases(str(r), 'origin', run) == []
+
+
+def test_an_upstream_outside_github_is_not_a_base_and_is_not_asked_about(tmp_path):
+    r, tip = upstream_at(tmp_path, url=str(tmp_path / 'elsewhere'))
+
+    def run(*args):
+        raise AssertionError(f'asked: {args}')
+    assert hook.public_bases(str(r), 'origin', run) == []
+
+
+def test_the_remote_pushed_to_is_never_a_base(tmp_path):
+    r, tip = upstream_at(tmp_path)
+    git(r, 'update-ref', 'refs/remotes/origin/main', tip)
+    asked = []
+
+    def run(*args):
+        asked.append(' '.join(args))
+        return '{"data":{"r0":{"isPrivate":false,"object":{"oid":"%s"}}}}' % tip
+    assert hook.public_bases(str(r), 'origin', run) == [tip]
+    assert len(asked) == 1 and 'someone' not in asked[0]
+
+
+def test_a_fork_behind_its_upstream_is_not_refused_for_an_older_upstream_file(tmp_path):
+    """Upstream changed the file after the fork's branch started: the tip holds the older
+    version, which the upstream published too, as part of the commit the branch started from."""
+    base, f = fork(tmp_path)
+    tip = commit(f, {'manifests/m/mine/b.yaml': 'clean\n'})
+    up = tmp_path / 'up'
+    commit(up, {'manifests/j/jdx/secretproj/a.yaml': 'name: secretproj\nversion: 2\n'})
+    git(f, 'fetch', '-q', 'upstream')
+    newer = git(f, 'rev-parse', 'refs/remotes/upstream/main')
+    found = hook.scan(str(f), [('refs/heads/b', tip, 'refs/heads/b', ZERO)], NAMES, 'origin', bases=[newer])
+    assert found == []
