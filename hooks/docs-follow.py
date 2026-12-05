@@ -8,7 +8,10 @@ surface change and its documentation are correct separately and wrong together.
                      changes a surface (a skill body, a hook, a script, the
                      marketplace) and no living document changed with it.
 
-A surface is code or configuration a reader depends on. A document is a living
+A surface is code or configuration a reader depends on. A .json file is one only
+where Claude Code or a hook reads it: under hooks/, scripts/ or .claude-plugin/, a
+plugin.json, hooks.json, marketplace.json or .mcp.json, or .claude/settings.json;
+editor settings and a package manifest are not. A document is a living
 document that can follow one: a README, a CONTRIBUTING, a skill, anything under docs/. A record
 (CHANGELOG, release notes) is frozen when written, so touching one never
 satisfies the gate. Tests and fixtures are neither: they follow the code by
@@ -42,6 +45,7 @@ FULL_SHA = re.compile(r'^([0-9a-f]{40})\s+(\S.*)$')
 SURFACE = ('hooks/', 'scripts/', '.claude-plugin/')
 DOCUMENT = ('readme', 'docs/', 'contributing')
 RECORDS = ('changelog.md', 'release-notes.md')
+SURFACE_JSON = ('plugin.json', 'hooks.json', 'marketplace.json', '.mcp.json')
 EXCEPTIONS = 'hooks/docs-follow-exceptions.txt'
 TEST_FOLDERS = {'tests', 'test', '__tests__', 'spec'}
 TEST_NAME = re.compile(r'^(test_.+\.py|.+_test\.(py|go)|conftest\.py|.+\.(test|spec)\.(js|mjs|cjs|ts)|.+\.tests\.ps1)$')
@@ -77,7 +81,9 @@ def classify(path):
         return 'document'
     if any(k in p for k in DOCUMENT) and p.endswith('.md'):
         return 'document'
-    if p.endswith(('.py', '.sh', '.ps1', '.json')):
+    if p.endswith(('.py', '.sh', '.ps1')):
+        return 'surface'
+    if p.endswith('.json') and (os.path.basename(p) in SURFACE_JSON or p.endswith('.claude/settings.json')):
         return 'surface'
     return None
 
