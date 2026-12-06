@@ -74,13 +74,16 @@ Applying the large-project coverage here produces the padded body the moments ta
 On Claude Code a hook tells the scale from two cues a machine can read before the command runs:
 whether the receiving repository's owner is the signed-in `gh` user,
 and whether the clone has a pull request template in one of the places `github-paths` names.
-Owned and without a template is small,
-so a first body over 120 characters is refused;
-someone else's with a template is large, and the limit does not apply.
-The other two combinations are not settled by these cues:
-an owned repository with a template may be a team's that reviews at the large scale,
-and someone else's without one may be a small project or a large one that never wrote a template.
-For those, and when the owner,
+An owned repository is small, with a template or without one,
+so a first body over 120 characters is refused,
+and where the clone has a template a heading the template does not have is refused too,
+as is a body of more than one paragraph under no heading when the template has headings.
+Every heading in a small template may be deleted,
+so a body with none of them passes.
+Someone else's with a template is large, and neither rule applies.
+Someone else's without one is not settled by these cues,
+since it may be a small project or a large one that never wrote a template.
+For that, and when the owner,
 the user or the body itself cannot be read,
 the hook adds the rule as context and refuses nothing;
 the scale is then the writer's call,
@@ -88,7 +91,7 @@ made from the last merged pull requests.
 
 ## Only what the diff cannot say
 
-Three things live outside the diff and inside the body:
+Five things live outside the diff and inside the body:
 
 - **Why this choice.** The alternative that was there and the reason it lost,
   in one sentence each.
@@ -97,6 +100,23 @@ Three things live outside the diff and inside the body:
 - **When it shows.** The condition under which the change is visible,
   and the condition under which it is not.
   "Only when the retry budget is exhausted; a first-attempt success is unchanged" tells the reviewer what to try.
+
+- **What was not checked.** A platform,
+  a path or a case the author did not run, one line each,
+  so the reviewer knows where to look.
+  It is the opposite of a "verified" section:
+  what was run lives in the tests and the checks,
+  and what was not is in neither.
+- **The risk and how to undo it.** Only where reverting the merge does not undo the change:
+  a migration, data already written, a release already published.
+
+This repository's own template, `.github/PULL_REQUEST_TEMPLATE.md`,
+gives each a section: Why, which takes the first two, When it shows,
+Not checked, and Risk and how to undo.
+A section with nothing to put under it is deleted, heading and all,
+and a body of one paragraph may drop them all;
+a body of more than one goes under them,
+since paragraphs that run on with no heading are what the sections are there to divide.
 
 Everything else in a body is either in the diff or about the author.
 
@@ -217,7 +237,7 @@ and each host covers the command for the session that skips the procedure:
 
 | Host | Cover |
 |---|---|
-| Claude Code | The writing-skills plugin runs a PreToolUse hook (`hooks/pr-body-context.sh`) that injects this rule as context before `gh pr create` and `gh pr edit` run, and the rule of A reply to a review before a reply is posted through `gh pr comment`, `gh pr review` with a body, or `gh api` on a pull request's comment or review endpoint, `issues/<n>/comments` included; a second hook (`hooks/pr-body-check.py`) refuses a body with an unpinned `blob/` link, a line broken with two spaces or a backslash, or a verified heading the template does not have, and a first body over 120 characters where the scale is known to be small |
+| Claude Code | The writing-skills plugin runs a PreToolUse hook (`hooks/pr-body-context.sh`) that injects this rule as context before `gh pr create` and `gh pr edit` run, and the rule of A reply to a review before a reply is posted through `gh pr comment`, `gh pr review` with a body, or `gh api` on a pull request's comment or review endpoint, `issues/<n>/comments` included; a second hook (`hooks/pr-body-check.py`) refuses a body with an unpinned `blob/` link, a line broken with two spaces or a backslash, or a verified heading the template does not have, and, where the scale is known to be small, a first body over 120 characters, a heading the template does not have, or more than one paragraph under none of its headings |
 | Codex | `PreToolUse` in `.codex/hooks.json` or `config.toml` intercepts shell commands (learn.chatgpt.com/docs/hooks); this catalogue does not wire it, so a project adds the same script there or relies on step 1 of the procedure |
 | Copilot | `preToolUse` in `.github/hooks/<name>.json` for Copilot agents (docs.github.com); whether Copilot CLI reads it is not stated there. Not wired by this catalogue; step 1 of the procedure covers the command |
 | Cursor | `beforeShellExecution` or `preToolUse` in `.cursor/hooks.json` (cursor.com/docs/agent/hooks). Not wired by this catalogue; step 1 of the procedure covers the command |

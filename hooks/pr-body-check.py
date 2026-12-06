@@ -6,14 +6,18 @@ Refused in every repository, because each is wrong at either scale:
   - a heading named verified, confirmed or 検証, unless the repository's own
     pull request template has that heading.
 
-The 120-character first body (pull-request's procedure, step 1) belongs to the small
-scale only, so it is refused only on `gh pr create` when the scale is known:
-small when the receiving repository's owner is the signed-in gh user and the clone
-has no pull request template; large when the owner is someone else and there is a
-template. Any other combination, an owner or user that cannot be read, or a body the
-shell builds (`$(...)`, a heredoc) gets context instead of a refusal, because the
-cues do not settle it: an own repository with a template may be a team's, and
-someone else's without one may be small or large.
+The rest belongs to the small scale only, and is refused only when the scale is known:
+small when the receiving repository's owner is the signed-in gh user, with or without
+a pull request template; large when the owner is someone else and there is a template.
+On the small scale
+  - a first body over 120 characters on `gh pr create` (pull-request's procedure, step 1);
+  - a heading the clone's template does not have, when it has one, since the template
+    names what the body may say beyond the diff and every heading in it may be deleted;
+  - more than one paragraph under no heading, when the template has headings, since a
+    body that runs on without them is the one the sections are there to divide.
+Someone else's repository without a template, an owner or user that cannot be read, or
+a body the shell builds (`$(...)`, a heredoc) gets context instead of a refusal, because
+the cues do not settle it: such a repository may be small or large.
 
 Reads the hook input on stdin. Prints a deny verdict, a context, or nothing.
 Environment: PR_BODY_CHECK_GH_USER replaces `gh config get user` (tests).
@@ -133,7 +137,7 @@ def scale(owner, login, template):
     if not owner or not login:
         return None
     own = owner.lower() == login.lower()
-    if own and template is None:
+    if own:
         return 'small'
     if not own and template is not None:
         return 'large'
@@ -149,6 +153,28 @@ def outside_code(body):
             continue
         if not fenced:
             yield number, line
+
+
+def headings(text):
+    """The headings of text outside fenced code."""
+    return [h.group(1) for h in (HEADING.match(line) for _, line in outside_code(text or '')) if h]
+
+
+def headings_outside(body, template):
+    """(line number, heading) for each heading of body the template does not have."""
+    allowed = {h.lower() for h in headings(template)}
+    return [(number, h.group(1)) for number, h in ((n, HEADING.match(line)) for n, line in outside_code(body))
+            if h and h.group(1).lower() not in allowed]
+
+
+def paragraphs(text):
+    """How many blocks of lines, separated by blank lines, text has outside fenced code."""
+    count, inside = 0, False
+    for _, line in outside_code(text):
+        if line.strip() and not inside:
+            count += 1
+        inside = bool(line.strip())
+    return count
 
 
 def problems(body, template):
@@ -195,8 +221,18 @@ def verdict(payload):
         return None
     template = template_of(cwd)
     found = problems(body, template)
-    if subcommand == 'create' and len(body.strip()) > FIRST_BODY_LIMIT:
-        size = scale(owner_of(args, cwd), login(), template)
+    outside = headings_outside(body, template) if template is not None else []
+    unsectioned = bool(headings(template)) and not headings(body) and paragraphs(body) > 1
+    long_first = subcommand == 'create' and len(body.strip()) > FIRST_BODY_LIMIT
+    size = scale(owner_of(args, cwd), login(), template) if outside or unsectioned or long_first else None
+    if unsectioned and size == 'small':
+        found.append(f'{paragraphs(body)} paragraphs under no heading; put each under the template\'s heading '
+                     'it answers and delete the sections with nothing under them')
+    if outside and size == 'small':
+        names = ', '.join(f'"{h}"' for h in headings(template))
+        found.extend(f'line {number}: a "{heading}" section the pull request template does not have; '
+                     f'the body takes only its headings ({names}), or none' for number, heading in outside)
+    if long_first:
         if size == 'small':
             found.append(f'the first body is {len(body.strip())} characters; on a small repository open the draft '
                          f'with at most {FIRST_BODY_LIMIT} (the one thing the diff cannot say, or the issue it closes), '
