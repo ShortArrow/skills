@@ -298,6 +298,12 @@ FORMS = [
     # A backslash before a CRLF line break joins the lines, as Git Bash's bash does.
     (f"git commit -m '{JA}' \\\r\n  -m '{JA2}'", SENT, [JA, JA2]),
     (f"git commit -m '{JA}'\\\r\n  -m '{JA2}'", SENT, [JA, JA2]),
+    (f"git commit -m \\\r\n  '{JA}'", SENT, [JA]),
+    (f"gh pr create --title \\\r\n'{JA}' --body '{JA2}'", SENT, [JA, JA2]),
+    (f"gh pr comment 1 --body \\\r\n'{JA}'", SENT, [JA]),
+    (f"gh pr create --title \\\r\n  '{JA}' --body '{JA2}'", SENT, [JA, JA2]),
+    (f"gh pr comment 1 --body \\\r\n  '{JA}'", SENT, [JA]),
+    ("git commit -F \\\r\n  m.txt", SENT, [JA]),
     # Subcommands that send a text too.
     (f"git notes edit -m '{JA}'", SENT, [JA]),
     (f"gh pr revert 3 --title '{JA}' --body '{JA2}'", SENT, [JA, JA2]),
