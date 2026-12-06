@@ -318,15 +318,30 @@ def _windows_job():
     return kernel32, job
 
 
+# What a checker CLI needs to start, find its login and reach its vendor; nothing else of the session passes.
+CHECKER_ENV = {'APPDATA', 'COMSPEC', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'PATH', 'PATHEXT',
+               'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'SYSTEMDRIVE', 'SYSTEMROOT',
+               'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE', 'WINDIR', 'USER', 'USERNAME', 'LOGNAME', 'SHELL',
+               'LANG', 'TZ', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_FILE',
+               'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE'}
+CHECKER_ENV_PREFIXES = ('LC_', 'XDG_', 'CODEX_', 'OPENAI_', 'GEMINI_', 'GOOGLE_')
+
+
+def checker_env():
+    """The hook's environment cut down to CHECKER_ENV and CHECKER_ENV_PREFIXES."""
+    return {name: value for name, value in os.environ.items()
+            if name.upper() in CHECKER_ENV or name.upper().startswith(CHECKER_ENV_PREFIXES)}
+
+
 def start_held(argv, stdin, stdout, where):
     """(Popen, job) for argv, held so that stop_held can stop it and every process it starts,
     even after it has exited. job is None where the tree is reached another way."""
     if os.name != 'nt':
-        return subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where,
+        return subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where, env=checker_env(),
                                 start_new_session=True), None
     job = _windows_job()
     suspended = 0x4 if job else 0  # CREATE_SUSPENDED: no child can start before the job holds it
-    p = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where,
+    p = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where, env=checker_env(),
                          creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | suspended)
     if job:
         import ctypes
