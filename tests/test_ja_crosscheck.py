@@ -87,7 +87,7 @@ def run(tmp_path, command, checkers, entries=(), cwd=None, writer=None, mode=Non
         env.pop(name, None)
     if timeout:
         env['JA_CROSSCHECK_TIMEOUT'] = str(timeout)
-    if mode:
+    if mode is not None:
         env['JA_CROSSCHECK_MODE'] = mode
     if writer:
         env['JA_CROSSCHECK_WRITER'] = writer
@@ -429,10 +429,24 @@ def test_mode_off_sends_nothing_records_nothing_and_says_nothing(tmp_path):
     assert out == {} and not ran(log) and not (tmp_path / 'log.jsonl').exists()
 
 
-def test_an_unknown_mode_warns(tmp_path):
+@pytest.mark.parametrize('mode', ['OFF', 'Off', ' off ', 'off\n'])
+def test_off_is_read_in_any_case_and_with_spaces(tmp_path, mode):
+    checker, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT, [checker], mode=mode)
+    assert out == {} and not ran(log) and not (tmp_path / 'log.jsonl').exists()
+
+
+@pytest.mark.parametrize('mode', ['DENY', 'Deny', 'deny '])
+def test_deny_is_read_in_any_case_and_with_spaces(tmp_path, mode):
     checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
-    out = run(tmp_path, COMMIT, [checker], mode='block-everything')
-    assert decision(out) != 'deny' and '分からない' in out.get('systemMessage', '')
+    assert decision(run(tmp_path, COMMIT, [checker], mode=mode)) == 'deny'
+
+
+@pytest.mark.parametrize('mode', ['', '0', 'false', 'block-everything'])
+def test_a_mode_the_hook_does_not_know_sends_nothing_and_says_unchecked(tmp_path, mode):
+    checker, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT, [checker], mode=mode)
+    assert not ran(log) and decision(out) != 'deny' and '未確認' in out.get('systemMessage', '')
 
 
 def test_by_default_a_body_the_shell_builds_is_unchecked_not_refused(tmp_path):
