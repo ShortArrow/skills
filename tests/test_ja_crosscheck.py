@@ -40,7 +40,8 @@ def fake_checker(tmp_path, name, answer=None, exit_code=0):
         f'pathlib.Path({str(log)!r}).open("a", encoding="utf-8").write("ran\\n")\n'
         'prompt = sys.stdin.buffer.read().decode("utf-8")\n'
         f'pathlib.Path({str(tmp_path / (name + ".calls.jsonl"))!r}).open("a", encoding="utf-8")'
-        '.write(json.dumps({"prompt": prompt, "cwd": os.getcwd()}) + "\\n")\n'
+        '.write(json.dumps({"prompt": prompt, "cwd": os.getcwd(), "files": os.listdir(os.getcwd()),'
+        ' "env": sorted(os.environ)}) + "\\n")\n'
         f'sys.stdout.write({json.dumps(answer) if answer is not None else "None"!r} or "")\n'
         f'sys.exit({exit_code})\n', encoding='utf-8')
     return [name, [sys.executable, str(script)]], log
@@ -236,13 +237,30 @@ def test_the_prompt_is_the_fixed_instructions_and_the_text_only(tmp_path):
     assert call['prompt'] == fixed + text + '\nTEXT>>>\n'
 
 
-def test_the_checker_works_in_the_repository_and_the_prompt_does_not_name_it(tmp_path):
+def test_the_checker_works_in_an_empty_folder_and_the_prompt_does_not_name_the_repository(tmp_path):
     checker, _ = fake_checker(tmp_path, 'codex', findings())
     where = repo(tmp_path, name='where-it-runs')
+    (where / 'AGENTS.md').write_text('このリポジトリの決まり', encoding='utf-8')
     run(tmp_path, COMMIT, [checker], cwd=where)
     [call] = calls(tmp_path, 'codex')
-    assert os.path.realpath(call['cwd']).lower() == os.path.realpath(where).lower()
+    assert call['files'] == [] and not os.path.exists(call['cwd'])
+    assert not os.path.realpath(call['cwd']).lower().startswith(os.path.realpath(tmp_path).lower())
     assert 'where-it-runs' not in call['prompt'] and 'someone/thing' not in call['prompt']
+
+
+def test_the_default_checkers_are_given_the_folder_they_run_in():
+    hook = load_hook()
+    argvs = {name: argv for name, argv in hook.default_checkers('SCHEMA', 'OUT', 'EMPTY')}
+    assert argvs['codex'][argvs['codex'].index('-C') + 1] == 'EMPTY'
+
+
+def test_the_record_names_no_repository_when_the_command_changes_folder(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings())
+    for i, command in enumerate((f'cd ../other && git commit -m "{JA}"', f'git -C ../other commit -m "{JA}"')):
+        where = tmp_path / str(i)
+        where.mkdir()
+        run(where, command, [checker])
+        assert log_lines(where)[0]['repo'] is None, command
 
 
 def test_a_call_for_one_repository_carries_nothing_of_another(tmp_path):
@@ -253,7 +271,7 @@ def test_a_call_for_one_repository_carries_nothing_of_another(tmp_path):
     run(tmp_path, 'git commit -m "二つ目のリポジトリの文です。"', [checker], cwd=second)
     one, two = calls(tmp_path, 'codex')
     assert '最初のリポジトリ' not in two['prompt'] and 'first' not in two['prompt']
-    assert os.path.realpath(two['cwd']).lower() == os.path.realpath(second).lower()
+    assert one['cwd'] != two['cwd'] and two['files'] == []
 
 
 # --- who checks ------------------------------------------------------------------
