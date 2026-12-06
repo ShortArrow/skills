@@ -54,10 +54,14 @@ PROMPT_FILE = os.path.join(HERE, 'ja-crosscheck.prompt.txt')
 SCHEMA_FILE = os.path.join(HERE, 'ja-crosscheck.schema.json')
 JAPANESE = re.compile(r'[぀-ヿ一-鿿]')
 MIN_JAPANESE = 5
+# Measured on 192 Japanese-bearing commits by one author (2026-12-05): English prose that quotes
+# Japanese examples reached 0.265, Japanese prose with English identifiers started at 0.369.
+PROSE_JAPANESE_MIN = 0.32
+LATIN = re.compile(r'[A-Za-z]')
 MAX_TEXT = 8000
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
-KINDS = ('claim', 'actor', 'referent', 'word_sense', 'other')
+KINDS = ('nonsense', 'ambiguous', 'twisted')
 
 
 class ShellBuilt(Exception):
@@ -202,6 +206,22 @@ def workdir(cwd):
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else cwd
 
 
+def prose(text):
+    """text without code, quoted lines and quoted examples: the sentences the writer wrote."""
+    text = re.sub(r'```.*?(?:```|$)|~~~.*?(?:~~~|$)', ' ', text, flags=re.S)
+    text = re.sub(r'`[^`\n]*`', ' ', text)
+    text = '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith('>'))
+    text = re.sub(r'「[^」]*」|『[^』]*』', ' ', text)
+    return re.sub(r'"[^"\n]*"', lambda m: ' ' if JAPANESE.search(m.group(0)) else m.group(0), text)
+
+
+def prose_is_japanese(text):
+    """Whether Japanese makes up at least PROSE_JAPANESE_MIN of the letters of text's prose."""
+    p = prose(text)
+    ja, latin = len(JAPANESE.findall(p)), len(LATIN.findall(p))
+    return ja + latin > 0 and ja / (ja + latin) >= PROSE_JAPANESE_MIN
+
+
 def parse_answer(raw, text):
     """The findings whose quote is in text, or None when raw is not an answer."""
     raw = raw.strip()
@@ -220,12 +240,11 @@ def parse_answer(raw, text):
         return None
     found = [f for f in answer['findings'] if isinstance(f, dict)
              and isinstance(f.get('quote'), str) and isinstance(f.get('reason'), str)]
-    kept = [{'quote': f['quote'][:80], 'reason': ' '.join(f['reason'].split())[:120],
-             'kind': f['kind'] if f.get('kind') in KINDS else 'other'}
-            for f in found if f['quote'] and f['quote'] in text]
-    if found and not kept:
+    quoted = [f for f in found if f['quote'] and f['quote'] in text]
+    if found and not quoted:
         return None
-    return kept
+    return [{'quote': f['quote'][:80], 'reason': ' '.join(f['reason'].split())[:120], 'kind': f['kind']}
+            for f in quoted if f.get('kind') in KINDS]
 
 
 def ask(checkers, text, timeout, where):
@@ -317,7 +336,7 @@ def verdict(payload):
                    '文をファイルに書き、-F（gh は --body-file）で渡してください。')
         record(mode, None, None, 'unchecked', why='unreadable')
         return deny(why) if mode == 'deny' else unchecked(why.rstrip('。'))
-    if not text or len(JAPANESE.findall(text)) < MIN_JAPANESE:
+    if not text or len(JAPANESE.findall(text)) < MIN_JAPANESE or not prose_is_japanese(text):
         return None
     token = text_token(text)
     repo = repository(command, cwd)

@@ -28,11 +28,9 @@
           "kind": {
             "type": "string",
             "enum": [
-              "claim",
-              "actor",
-              "referent",
-              "word_sense",
-              "other"
+              "nonsense",
+              "ambiguous",
+              "twisted"
             ]
           }
         }
