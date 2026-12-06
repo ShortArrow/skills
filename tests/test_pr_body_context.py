@@ -73,3 +73,9 @@ if __name__ == '__main__':
                 failed += 1
                 print('FAIL', name, error)
     raise SystemExit(1 if failed else 0)
+
+
+def test_the_body_rule_names_what_a_small_body_may_say_beyond_the_diff():
+    rule = injected('gh pr edit 42 --body-file body.md')
+    for item in ('why this choice', 'when the change shows', 'what was not checked', 'how to undo'):
+        assert item in rule, item

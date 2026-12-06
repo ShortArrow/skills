@@ -94,9 +94,12 @@ def test_scale_is_large_for_someone_elses_repository_with_a_template():
     assert load().scale(owner='bigorg', login='me', template='## Summary\n') == 'large'
 
 
+def test_scale_is_small_for_the_users_own_repository_with_a_template_too():
+    assert load().scale(owner='me', login='me', template='## Summary\n') == 'small'
+
+
 def test_scale_is_unknown_when_the_cues_disagree_or_are_missing():
     hook = load()
-    assert hook.scale(owner='me', login='me', template='## Summary\n') is None
     assert hook.scale(owner='someone', login='me', template=None) is None
     assert hook.scale(owner=None, login='me', template=None) is None
     assert hook.scale(owner='me', login=None, template=None) is None
@@ -149,3 +152,85 @@ def test_other_commands_are_left_alone(tmp_path):
     r = repo(tmp_path)
     for command in ('gh pr view 3', 'gh pr list', 'git push', "echo 'gh pr create --body x  '"):
         assert run(command, r) == {}, command
+
+
+# --- the shared template -------------------------------------------------------
+
+SHARED = os.path.join(os.path.dirname(__file__), '..', '.github', 'PULL_REQUEST_TEMPLATE.md')
+
+
+def with_shared_template(tmp_path, url='https://github.com/me/tool.git'):
+    """A clone carrying the template this repository hands to the others, under its upper-case name."""
+    r = repo(tmp_path, url=url)
+    (r / '.github').mkdir()
+    with open(SHARED, encoding='utf-8') as f:
+        (r / '.github' / 'PULL_REQUEST_TEMPLATE.md').write_text(f.read(), encoding='utf-8')
+    return r
+
+
+def test_the_shared_template_is_read_under_its_upper_case_name(tmp_path):
+    assert '## Not checked' in load().template_of(str(with_shared_template(tmp_path)))
+
+
+def test_a_long_first_body_is_refused_on_an_own_repository_with_the_shared_template(tmp_path):
+    out = run(f"gh pr create --draft --title t --body '{LONG}'", with_shared_template(tmp_path))
+    assert decision(out) == 'deny' and '120' in out['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_a_full_body_under_the_shared_templates_headings_passes(tmp_path):
+    r = with_shared_template(tmp_path)
+    (r / 'body.md').write_text('## Why\n\nThe cache had to go first.\n\n'
+                               '## Not checked\n\nmacOS.\n', encoding='utf-8')
+    assert decision(run('gh pr edit 3 --body-file body.md', r)) is None
+
+
+def test_a_body_with_no_headings_passes_where_the_template_has_them(tmp_path):
+    r = with_shared_template(tmp_path)
+    (r / 'body.md').write_text('The cache had to go first, since the reader holds it open.\n', encoding='utf-8')
+    assert decision(run('gh pr edit 3 --body-file body.md', r)) is None
+
+
+def test_a_heading_the_template_lacks_is_refused_on_a_small_repository(tmp_path):
+    r = with_shared_template(tmp_path)
+    (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n\n## Not checked\n\nmacOS.\n', encoding='utf-8')
+    out = run('gh pr edit 3 --body-file body.md', r)
+    assert decision(out) == 'deny'
+    reason = out['hookSpecificOutput']['permissionDecisionReason']
+    assert 'Summary' in reason and '"Why"' in reason and 'Risk and how to undo' in reason
+
+
+def test_a_heading_inside_fenced_code_is_not_a_heading(tmp_path):
+    r = with_shared_template(tmp_path)
+    (r / 'body.md').write_text('Output:\n\n```\n## Summary\n```\n', encoding='utf-8')
+    assert decision(run('gh pr edit 3 --body-file body.md', r)) is None
+
+
+def test_headings_are_not_checked_where_there_is_no_template_or_the_scale_is_large(tmp_path):
+    own = repo(tmp_path / 'own')
+    (own / 'body.md').write_text('## Summary\n\nWhy.\n', encoding='utf-8')
+    assert decision(run('gh pr edit 3 --body-file body.md', own)) is None
+    other = with_shared_template(tmp_path / 'other', url='https://github.com/bigorg/project.git')
+    (other / 'body.md').write_text('## Summary\n\nWhy.\n', encoding='utf-8')
+    assert decision(run('gh pr edit 3 --body-file body.md', other)) is None
+
+
+def test_the_shared_template_has_no_heading_the_hook_refuses():
+    with open(SHARED, encoding='utf-8') as f:
+        assert load().problems(f.read(), None) == []
+
+
+def test_a_body_of_several_paragraphs_with_no_heading_is_refused_where_the_template_has_them(tmp_path):
+    r = with_shared_template(tmp_path)
+    (r / 'body.md').write_text('The cache had to go first.\n\nIt shows only on a cold start.\n', encoding='utf-8')
+    out = run('gh pr edit 3 --body-file body.md', r)
+    assert decision(out) == 'deny' and 'heading' in out['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_several_paragraphs_with_no_heading_pass_without_a_template_or_on_a_large_repository(tmp_path):
+    text = 'The cache had to go first.\n\nIt shows only on a cold start.\n'
+    own = repo(tmp_path / 'own')
+    (own / 'body.md').write_text(text, encoding='utf-8')
+    assert decision(run('gh pr edit 3 --body-file body.md', own)) is None
+    other = with_shared_template(tmp_path / 'other', url='https://github.com/bigorg/project.git')
+    (other / 'body.md').write_text(text, encoding='utf-8')
+    assert decision(run('gh pr edit 3 --body-file body.md', other)) is None
