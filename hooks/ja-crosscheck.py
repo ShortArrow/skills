@@ -122,10 +122,24 @@ def _values(args, names, cwd, moves=False):
     return out
 
 
+SEPARATORS = set(';&|\n()')
+
+
+def _tokens(command):
+    """The command's words as the shell splits them, with ; & | ( ) < > and line breaks as tokens of their own.
+
+    Raises ValueError when a quote is not closed."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars='();<>|&\n')
+    lexer.whitespace = ' \t\r'
+    lexer.whitespace_split = True
+    return list(lexer)
+
+
 def _segments(tokens):
+    """The simple commands of tokens, split at ; && || | & ( ) and line breaks."""
     segment = []
     for token in tokens:
-        if token in ('&&', '||', ';', '|'):
+        if token and set(token) <= SEPARATORS:
             yield segment
             segment = []
         else:
@@ -169,7 +183,7 @@ def outgoing_text(command, cwd):
 
 def _outgoing_text(command, cwd):
     try:
-        tokens = shlex.split(command)
+        tokens = _tokens(command)
     except ValueError:
         raise ShellBuilt()
     texts = []
