@@ -79,7 +79,7 @@ def assistant_says(text):
     return {'type': 'assistant', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}}
 
 
-def run(tmp_path, command, checkers, entries=(), cwd=None, writer=None, mode=None, timeout=None):
+def run(tmp_path, command, checkers, entries=(), cwd=None, writer=None, mode=None, timeout=None, env_extra=None):
     cwd = cwd or repo(tmp_path)
     env = dict(os.environ,
                JA_CROSSCHECK_CHECKERS=json.dumps(checkers),
@@ -93,6 +93,7 @@ def run(tmp_path, command, checkers, entries=(), cwd=None, writer=None, mode=Non
         env['JA_CROSSCHECK_MODE'] = mode
     if writer:
         env['JA_CROSSCHECK_WRITER'] = writer
+    env.update(env_extra or {})
     payload = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'cwd': str(cwd),
                'transcript_path': str(transcript(tmp_path, *entries)),
                'tool_input': {'command': command}}
@@ -262,6 +263,16 @@ def test_the_record_names_no_repository_when_the_command_changes_folder(tmp_path
         where.mkdir()
         run(where, command, [checker])
         assert log_lines(where)[0]['repo'] is None, command
+
+
+def test_the_checker_gets_only_the_environment_it_needs(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings())
+    secrets = {'GH_TOKEN': 'x', 'AWS_SECRET_ACCESS_KEY': 'x', 'ANTHROPIC_API_KEY': 'x', 'MY_DB_PASSWORD': 'x'}
+    run(tmp_path, COMMIT, [checker], env_extra=dict(secrets, OPENAI_API_KEY='x', CODEX_HOME=str(tmp_path)))
+    [call] = calls(tmp_path, 'codex')
+    passed = {name.upper() for name in call['env']}
+    assert not passed & set(secrets)
+    assert {'PATH', 'OPENAI_API_KEY', 'CODEX_HOME'} <= passed
 
 
 def test_a_call_for_one_repository_carries_nothing_of_another(tmp_path):
