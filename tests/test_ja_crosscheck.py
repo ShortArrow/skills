@@ -345,6 +345,51 @@ def test_the_default_wait_is_under_a_minute():
     assert load_hook().TIMEOUT <= 60
 
 
+def spawning_checker(tmp_path, name, answer, then_sleep):
+    """A stand-in CLI that starts a child, which starts a grandchild that writes its pid and sleeps;
+    the CLI then sleeps for then_sleep seconds and prints answer."""
+    pid_file = tmp_path / f'{name}.grandchild.pid'
+    grandchild = f'import os, time; open({str(pid_file)!r}, "w").write(str(os.getpid())); time.sleep(60)'
+    child = f'import subprocess, sys, time; subprocess.Popen([sys.executable, "-c", {grandchild!r}]); time.sleep(60)'
+    script = tmp_path / f'{name}_spawning.py'
+    script.write_text(
+        'import json, os, subprocess, sys, time\n'
+        f'subprocess.Popen([sys.executable, "-c", {child!r}])\n'
+        f'while not os.path.exists({str(pid_file)!r}):\n    time.sleep(0.05)\n'
+        f'time.sleep({then_sleep})\n'
+        f'sys.stdout.write({json.dumps(answer)!r})\n', encoding='utf-8')
+    return [name, [sys.executable, str(script)]], pid_file
+
+
+def alive(pid):
+    if os.name == 'nt':
+        listed = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH', '/FO', 'CSV'],
+                                capture_output=True, text=True).stdout
+        return f'"{pid}"' in listed
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def gone_soon(pid, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if not alive(pid):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+@pytest.mark.parametrize('then_sleep, timeout', [(30, 4), (0, 20)], ids=['late', 'answered'])
+def test_no_process_a_checker_started_outlives_the_check(tmp_path, then_sleep, timeout):
+    checker, pid_file = spawning_checker(tmp_path, 'codex', findings(), then_sleep)
+    run(tmp_path, COMMIT, [checker], timeout=timeout)
+    assert pid_file.exists()
+    assert gone_soon(int(pid_file.read_text()))
+
+
 def test_claude_is_never_asked_whoever_wrote_the_text(tmp_path):
     claude, claude_log = fake_checker(tmp_path, 'claude', findings())
     codex, codex_log = fake_checker(tmp_path, 'codex', findings())
