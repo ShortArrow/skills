@@ -72,7 +72,7 @@ TIMEOUT = 45
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
 KINDS = ('nonsense', 'twisted')
-OUTGOING = re.compile(r'(?:^|[\s;&|(])git(?:\.exe)?(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b'
+OUTGOING = re.compile(r'(?:^|[\s;&|(])git(?:\.exe)?(?:\s+-[Cc]\s+[^-\s]\S*|\s+-(?![Cc]\s)\S+)*\s+commit\b'
                       r'|\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh\s+api\b')
 
 
