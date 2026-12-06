@@ -313,14 +313,14 @@ def test_by_default_a_body_the_shell_builds_is_unchecked_not_refused(tmp_path):
 
 
 def test_each_check_is_recorded_without_the_text(tmp_path):
-    answer = {'findings': [{'quote': '外からの入力で届くものはない', 'reason': '何が届かないのかが分からない', 'kind': 'ambiguous'}]}
+    answer = {'findings': [{'quote': '外からの入力で届くものはない', 'reason': '何が届かないのかが分からない', 'kind': 'twisted'}]}
     checker, _ = fake_checker(tmp_path, 'codex', answer)
     run(tmp_path, COMMIT, [checker])
     hook = load_hook()
     text = hook.outgoing_text(COMMIT, '.')
     [record] = log_lines(tmp_path)
     assert record['repo'] == 'someone/thing' and record['sha256_8'] == hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]
-    assert record['outcome'] == 'findings' and record['findings'] == 1 and record['kinds'] == ['ambiguous']
+    assert record['outcome'] == 'findings' and record['findings'] == 1 and record['kinds'] == ['twisted']
     assert record['model'] == 'codex' and record['mode'] == 'warn' and isinstance(record['seconds'], (int, float))
     assert 'T' in record['time']
     raw = (tmp_path / 'log.jsonl').read_text(encoding='utf-8')
@@ -384,17 +384,18 @@ def test_the_threshold_sits_between_the_measured_groups():
     assert 0.265 < hook.PROSE_JAPANESE_MIN < 0.369
 
 
-# --- only the three kinds of finding are asked for ----------------------------------
+# --- only two kinds of finding are asked for ----------------------------------
 
-def test_the_three_kinds_are_the_only_ones_asked_for():
+def test_the_two_kinds_are_the_only_ones_asked_for():
     hook = load_hook()
     schema_file = os.path.join(os.path.dirname(HOOK), 'ja-crosscheck.schema.json')
     with open(schema_file, encoding='utf-8') as f:
         schema = json.load(f)
     kinds = schema['properties']['findings']['items']['properties']['kind']['enum']
-    assert kinds == ['nonsense', 'ambiguous', 'twisted'] == list(hook.KINDS)
+    assert kinds == ['nonsense', 'twisted'] == list(hook.KINDS)
     with open(hook.PROMPT_FILE, encoding='utf-8') as f:
         prompt = f.read()
+    assert 'ambiguous' not in prompt
     for kind in kinds:
         assert kind in prompt
 
@@ -403,6 +404,7 @@ def test_a_finding_of_another_kind_is_dropped(tmp_path):
     checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '言い換えたほうがよい'), kind='style'))
     out = run(tmp_path, COMMIT, [checker])
     assert decision(out) != 'deny' and '指摘はありません' in out.get('systemMessage', '')
+
 
 # --- a text left unsent for its prose is still recorded -----------------------------
 
@@ -432,3 +434,9 @@ def test_text_with_almost_no_japanese_is_not_recorded(tmp_path):
     checker, _ = fake_checker(tmp_path, 'codex', findings())
     run(tmp_path, 'git commit -m "fix: tidy the readme"', [checker])
     assert not (tmp_path / 'log.jsonl').exists()
+
+
+def test_a_finding_that_a_sentence_reads_two_ways_is_dropped(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '二通りに読める'), kind='ambiguous'))
+    out = run(tmp_path, COMMIT, [checker])
+    assert '指摘はありません' in out.get('systemMessage', '')
