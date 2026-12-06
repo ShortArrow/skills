@@ -5,10 +5,12 @@ runs, the hook reads the text the command carries. When it is Japanese, the text
 the first checker that answers, in the order codex, gemini. A checker is never
 `claude` and never the writer's own model.
 
-One call carries one text of one repository and nothing else: the prompt is the fixed
-instructions and the text, without any path or repository name; the checker works in
-the repository the command runs in; codex is called read-only, ephemeral, and without
-the user's configuration and rules, so nothing carries over from one call to the next.
+The prompt is the fixed instructions and one text, without any path or repository name,
+and the checker works in the repository the command runs in. codex is called read-only,
+ephemeral, and without the user's configuration and rules, so a codex call carries one
+text of one repository and nothing else. gemini is called read-only (approval mode
+plan) and without extensions, but it still reads the user's settings and GEMINI.md
+files: its documentation gives no option to leave them out.
 
   - findings: in warn mode (the default) the command runs and the findings go back to
     the agent and the user; in deny mode the command is refused with them.
@@ -169,7 +171,7 @@ def _outgoing_text(command, cwd):
 
 
 def default_checkers(schema_file, out_file, workdir):
-    """(name, argv) of each checker in the order they are tried: read-only, remembering nothing."""
+    """(name, argv) of each checker in the order they are tried, both read-only; see the module docstring for what each reads."""
     codex = shutil.which('codex') or 'codex'
     gemini = shutil.which('gemini') or 'gemini'
     return [
@@ -178,7 +180,7 @@ def default_checkers(schema_file, out_file, workdir):
                    '--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps',
                    '--disable', 'browser_use', '--disable', 'in_app_browser', '--disable', 'memories',
                    '-C', workdir, '--output-schema', schema_file, '-o', out_file, '-']),
-        ('gemini', [gemini, '-p', '', '--skip-trust', '--approval-mode', 'plan', '-o', 'json']),
+        ('gemini', [gemini, '-p', '', '--skip-trust', '--approval-mode', 'plan', '-e', 'none', '-o', 'json']),
     ]
 
 
