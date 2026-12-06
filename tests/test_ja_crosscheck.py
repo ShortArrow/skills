@@ -127,6 +127,14 @@ def test_english_text_is_not_sent(tmp_path):
     assert out == {} and not ran(log)
 
 
+def test_telling_a_posting_command_takes_no_time_on_any_input():
+    hook = load_hook()
+    for command in ('git' + ' -C -C' * 18 + ' x', 'git' + ' -c' * 3000 + ' x', 'gh pr ' * 3000):
+        started = time.monotonic()
+        hook.outgoing_text(command, '.')
+        assert time.monotonic() - started < 0.5
+
+
 def test_the_texts_of_commit_and_github_posts_are_read():
     hook = load_hook()
     assert JA in hook.outgoing_text(f'git commit -m "a" -m "{JA}"', '.')
