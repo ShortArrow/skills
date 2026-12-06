@@ -184,8 +184,6 @@ class _Lexer:
                 self.i += 1
             elif c == '\\' and self._at(1) == '\n':
                 self.i += 2
-            elif self.s.startswith('\\\r\n', self.i):
-                self.i += 3
             elif c == '#':
                 end = self.s.find('\n', self.i)
                 self.i = len(self.s) if end < 0 else end
