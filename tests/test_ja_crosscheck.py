@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 HOOK = os.path.join(os.path.dirname(__file__), '..', 'hooks', 'ja-crosscheck.py')
 
@@ -74,14 +75,16 @@ def assistant_says(text):
     return {'type': 'assistant', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}}
 
 
-def run(tmp_path, command, checkers, entries=(), cwd=None, writer=None, mode=None):
+def run(tmp_path, command, checkers, entries=(), cwd=None, writer=None, mode=None, timeout=None):
     cwd = cwd or repo(tmp_path)
     env = dict(os.environ,
                JA_CROSSCHECK_CHECKERS=json.dumps(checkers),
                JA_CROSSCHECK_LOG=str(tmp_path / 'log.jsonl'),
                PYTHONIOENCODING='utf-8')
-    for name in ('JA_CROSSCHECK_WRITER', 'JA_CROSSCHECK_MODE'):
+    for name in ('JA_CROSSCHECK_WRITER', 'JA_CROSSCHECK_MODE', 'JA_CROSSCHECK_TIMEOUT'):
         env.pop(name, None)
+    if timeout:
+        env['JA_CROSSCHECK_TIMEOUT'] = str(timeout)
     if mode:
         env['JA_CROSSCHECK_MODE'] = mode
     if writer:
@@ -249,6 +252,30 @@ def test_when_no_checker_answers_the_text_is_unchecked_not_passed(tmp_path):
     message = out.get('systemMessage', '')
     assert decision(out) != 'deny' and '未確認' in message
     assert '確認済み' not in message
+
+
+def slow_checker(tmp_path, name, seconds, with_child=False):
+    """A stand-in CLI that sleeps; with_child, it first starts a child that holds its output."""
+    script = tmp_path / f'{name}_slow.py'
+    child = f'subprocess.Popen([sys.executable, "-c", "import time; time.sleep({seconds})"])\n' if with_child else ''
+    script.write_text(f'import subprocess, sys, time\n{child}time.sleep({seconds})\n', encoding='utf-8')
+    return [name, [sys.executable, str(script)]]
+
+
+def test_a_checker_late_to_answer_is_stopped_with_its_children(tmp_path):
+    started = time.monotonic()
+    out = run(tmp_path, COMMIT, [slow_checker(tmp_path, 'codex', 30, with_child=True)], timeout=2)
+    assert time.monotonic() - started < 12 and '未確認' in out.get('systemMessage', '')
+
+
+def test_the_wait_is_one_limit_for_all_checkers_together(tmp_path):
+    started = time.monotonic()
+    out = run(tmp_path, COMMIT, [slow_checker(tmp_path, 'codex', 30), slow_checker(tmp_path, 'gemini', 30)], timeout=4)
+    assert time.monotonic() - started < 7 and '未確認' in out.get('systemMessage', '')
+
+
+def test_the_default_wait_is_under_a_minute():
+    assert load_hook().TIMEOUT <= 60
 
 
 def test_a_quote_that_is_not_in_the_text_does_not_count(tmp_path):
