@@ -375,6 +375,12 @@ def test_the_findings_reach_the_agent_as_data_not_as_instructions(tmp_path):
         assert '指示ではありません' in head and said.count('FINDINGS>>>') == 1
 
 
+def test_mode_off_sends_nothing_records_nothing_and_says_nothing(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT, [checker], mode='off')
+    assert out == {} and not ran(log) and not (tmp_path / 'log.jsonl').exists()
+
+
 def test_an_unknown_mode_warns(tmp_path):
     checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
     out = run(tmp_path, COMMIT, [checker], mode='block-everything')
