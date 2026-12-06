@@ -13,8 +13,8 @@ go to the first checker that answers, in the order codex, gemini. A checker is n
 `claude` and never the writer's own model.
 
 The hook splits the line by bash's quoting, comment and line-continuation rules, and takes
-a word bash would expand (a variable, a substitution, a brace list) as one it cannot
-explain. It reads each command of the line, `bash -c` and `eval` included, and a git or gh
+a variable, a command substitution or a brace list, which bash turns into other words, as
+a word it cannot explain; a tilde or a glob is read as written. It reads each command of the line, `bash -c` and `eval` included, and a git or gh
 run by a path; PowerShell commands are read by the same rules. A text counts as read only
 when every word of the command that sends it is explained: a subcommand the hook knows,
 each option in the command's table with its value, and each text either passed on by the
@@ -1013,12 +1013,14 @@ def _typed_part(text):
 
 
 def user_typed(transcript_path):
-    """The text of every message the user typed, from the session transcript.
+    """The text of the transcript's user entries, without what the harness is known to write there.
 
     Not the user's: injected (isMeta) entries, the summary that replaces earlier turns
     (isCompactSummary), a subagent's entries (isSidechain), entries shown only in the
     transcript (isVisibleInTranscriptOnly), tool results, and the spans the harness wraps in
-    HARNESS_TAGS. The transcript format is internal to Claude Code, so a new kind of entry the
+    HARNESS_TAGS. An entry that holds one of these tags with no closing tag is left out whole,
+    so a token typed beside it does not count; a token in a message of its own does. The
+    transcript format is internal to Claude Code, so a new kind of entry the
     harness writes as the user's would count until it is listed here."""
     typed = []
     try:
