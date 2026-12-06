@@ -79,50 +79,58 @@ MAX_ANSWER = 65536
 TIMEOUT = 45
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
-# A command that writes a file or changes folder before it posts: a message file read now may not be the one it sends.
-CHANGES_FOLDER = re.compile(r'(?:^|[\s;&|("\'])(?:cd|pushd)\s|\bgit(?:\.exe)?\b[^;&|\n]*\s-C\b')
-MOVES = re.compile(r'>|\btee\b|' + CHANGES_FOLDER.pattern)
+# A command that changes folder: the record then names no repository.
+CHANGES_FOLDER = re.compile(r'(?:^|[\s;&|("\'])(?:cd|pushd)\s|\s-C\s')
 KINDS = ('nonsense', 'twisted')
 # A name no MCP server has: gemini allows only the servers named, so none connects.
 NO_MCP_SERVER = 'ja-crosscheck-allows-no-server'
-OUTGOING = re.compile(r'(?:^|[\s;&|("\'])git(?:\.exe)?(?:\s+-[Cc]\s+[^-\s]\S*|\s+-(?![Cc]\s)\S+)*\s+commit\b'
-                      r'|\bgh(?:\.exe)?\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh(?:\.exe)?\s+api\b')
-
 
 class ShellBuilt(Exception):
-    """The command builds its text in the shell, so the text cannot be read here."""
+    """The text going out cannot be read here as it will be sent.
 
+    japanese: the command, or the message file it names as the file stands now, shows Japanese."""
 
-def _values(args, names, cwd, moves=False):
-    """Values of the options in names (`-x v`, `-xv`, `--x v`, `--x=v`); file options read the file.
-
-    Raises ShellBuilt for a file option when moves: the command writes files or changes folder first."""
-    out = []
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        for name, is_file in names:
-            value = None
-            if arg == name and i + 1 < len(args):
-                value = args[i + 1]
-                i += 1
-            elif name.startswith('--') and arg.startswith(name + '='):
-                value = arg[len(name) + 1:]
-            elif not name.startswith('--') and arg.startswith(name) and len(arg) > len(name):
-                value = arg[len(name):]
-            if value is not None:
-                if is_file:
-                    if value == '-' or moves:
-                        raise ShellBuilt()
-                    with open(os.path.join(cwd, value), encoding='utf-8') as f:
-                        value = f.read()
-                out.append(value)
-                break
-        i += 1
-    return out
+    def __init__(self, japanese=False):
+        super().__init__()
+        self.japanese = japanese
 
 
 SEPARATORS = set(';&|\n()')
+SHELLS = {'bash', 'sh', 'zsh', 'dash', 'ksh'}
+PREFIXES = {'env', 'command', 'exec', 'nohup', 'time', 'builtin', '{', '!'}
+ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+EXPANSION = re.compile(r'\$[A-Za-z_{(]|`')
+GIT_TEXT = {'-m': False, '--message': False, '-F': True, '--file': True}
+GH_BODY = {'--title': False, '-t': False, '--body': False, '-b': False, '--body-file': True, '-F': True}
+# The commands whose text goes out, by the words that name them, and the options that carry it:
+# option -> True when its value names a file. Short options of git that take a value but carry no text
+# are listed so that a cluster such as -sm or -am is read the way git reads it.
+POSTING = {
+    ('git', 'commit'): (GIT_TEXT, 'Cct'),
+    ('git', 'merge'): (GIT_TEXT, 'sX'),
+    ('git', 'tag'): (GIT_TEXT, 'u'),
+    ('git', 'notes', 'add'): (GIT_TEXT, 'Cc'),
+    ('git', 'notes', 'append'): (GIT_TEXT, 'Cc'),
+    ('gh', 'pr', 'create'): (GH_BODY, None),
+    ('gh', 'pr', 'edit'): (GH_BODY, None),
+    ('gh', 'pr', 'comment'): (GH_BODY, None),
+    ('gh', 'pr', 'review'): (GH_BODY, None),
+    ('gh', 'issue', 'create'): (GH_BODY, None),
+    ('gh', 'issue', 'edit'): (GH_BODY, None),
+    ('gh', 'issue', 'comment'): (GH_BODY, None),
+    ('gh', 'pr', 'merge'): ({'--subject': False, '-t': False, '--body': False, '-b': False,
+                             '--body-file': True, '-F': True}, None),
+    ('gh', 'pr', 'close'): ({'--comment': False, '-c': False}, None),
+    ('gh', 'issue', 'close'): ({'--comment': False, '-c': False}, None),
+    ('gh', 'release', 'create'): ({'--title': False, '-t': False, '--notes': False, '-n': False,
+                                   '--notes-file': True, '-F': True}, None),
+    ('gh', 'release', 'edit'): ({'--title': False, '-t': False, '--notes': False, '-n': False,
+                                 '--notes-file': True, '-F': True}, None),
+    ('gh', 'api'): ({'-f': False, '--raw-field': False, '-F': False, '--field': False}, None),
+}
+# Commands that publish a text the hook does not read.
+UNREAD = {('gh', 'gist', 'create'), ('gh', 'gist', 'edit')}
+POSTING_WORDS = {'commit', 'merge', 'tag', 'notes', 'pr', 'issue', 'api', 'release', 'gist'}
 
 
 def _tokens(command):
@@ -147,66 +155,233 @@ def _segments(tokens):
     yield segment
 
 
-def _is_gh(word):
-    return os.path.basename(word) in ('gh', 'gh.exe')
+def _program(word):
+    """git for /usr/bin/git, for git.exe in a Windows folder, or for GIT.EXE."""
+    name = re.split(r'[\\/]', word)[-1].lower()
+    return name[:-4] if name.endswith('.exe') else name
 
 
-def _git_commit_args(seg):
-    if not seg or os.path.basename(seg[0]) not in ('git', 'git.exe'):
-        return None
-    i = 1
-    while i < len(seg) and seg[i].startswith('-'):
-        i += 2 if seg[i] in ('-C', '-c') else 1
-    if i < len(seg) and seg[i] == 'commit':
-        return seg[i + 1:]
-    return None
+def _expands(command):
+    """Whether the shell expands $NAME, ${...}, $(...) or `...` somewhere outside single quotes."""
+    quote = None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+        elif c == '\\':
+            i += 1
+        elif quote is None and c == "'":
+            quote = c
+        elif c == '"':
+            quote = None if quote == '"' else '"'
+        elif c == '`' or (c == '$' and EXPANSION.match(command, i)):
+            return True
+        i += 1
+    return False
+
+
+def _japanese(s):
+    return len(JAPANESE.findall(s))
+
+
+class _Reading:
+    """What one command gives out: its texts, and the Japanese it shows where a text could be."""
+
+    def __init__(self, command, cwd):
+        self.command = command
+        self.cwd = cwd
+        self.shown = _japanese(command) >= MIN_JAPANESE
+        self.expands = _expands(command)
+        self.texts = []
+        self.unread_japanese = 0
+        self.posting = False
+
+    def read(self, command, before, depth=0):
+        """Read every posting command in command; before: a command ran ahead of it."""
+        try:
+            tokens = _tokens(command)
+        except ValueError:
+            if re.search(r'\b(?:git|gh)\b', command) and re.search(r'\b(?:' + '|'.join(POSTING_WORDS) + r')\b', command):
+                raise ShellBuilt(self.shown)
+            return
+        for seg in _segments(tokens):
+            seg = self._strip(seg)
+            if not seg:
+                continue
+            self._segment(seg, before, depth)
+            before = True
+
+    def _strip(self, seg):
+        """seg without redirections, leading assignments and wrapper words."""
+        words = []
+        skip = False
+        for token in seg:
+            if skip:
+                skip = False
+            elif token and set(token) <= set('<>&'):
+                if '<<' in token and self.posting_in(seg):
+                    raise ShellBuilt(self.shown)
+                if words and words[-1].isdigit():
+                    words.pop()
+                skip = True
+            else:
+                words.append(token)
+        while words and (words[0] in PREFIXES or ASSIGNMENT.match(words[0])):
+            words.pop(0)
+        return words
+
+    def posting_in(self, seg):
+        return any(_program(w) in ('git', 'gh') for w in seg) and any(w in POSTING_WORDS for w in seg)
+
+    def _segment(self, seg, before, depth):
+        program = _program(seg[0])
+        if program in SHELLS and '-c' in seg[1:-1] and depth < 3:
+            self.read(seg[seg.index('-c', 1) + 1], before, depth + 1)
+            return
+        if program == 'eval' and depth < 3:
+            self.read(' '.join(seg[1:]), before, depth + 1)
+            return
+        if program not in ('git', 'gh'):
+            if self.posting_in(seg):
+                raise ShellBuilt(self.shown)
+            return
+        folder = self.cwd
+        args = seg[1:]
+        if program == 'git':
+            while args and args[0].startswith('-'):
+                if args[0] in ('-C', '-c', '--git-dir', '--work-tree', '--namespace') and len(args) > 1:
+                    if args[0] == '-C':
+                        folder = os.path.join(folder, args[1])
+                    args = args[2:]
+                else:
+                    args = args[1:]
+        for words, (options, short_values) in POSTING.items():
+            n = len(words) - 1
+            if tuple([program] + args[:n]) == words:
+                self.posting = True
+                self._options(words, args[n:], options, short_values, folder, before)
+                return
+        for words in UNREAD:
+            if tuple([program] + args[:len(words) - 1]) == words:
+                raise ShellBuilt(self.shown)
+
+    def _options(self, words, args, options, short_values, folder, before):
+        is_api = words == ('gh', 'api')
+        i = 0
+        after_dash = False
+        while i < len(args):
+            arg = args[i]
+            i += 1
+            if after_dash or not arg.startswith('-') or arg == '-':
+                continue
+            if arg == '--':
+                after_dash = True
+                continue
+            name, value = arg, None
+            if arg.startswith('--') and '=' in arg:
+                name, value = arg.split('=', 1)
+            elif not arg.startswith('--') and arg not in options and short_values is not None:
+                name, value, consumed = self._cluster(arg, options, short_values, args, i)
+                i += consumed
+                if name is None:
+                    continue
+            elif not arg.startswith('--') and arg not in options:
+                for option in options:
+                    if not option.startswith('--') and arg.startswith(option):
+                        name, value = option, arg[len(option):]
+                        break
+            if name in options:
+                if value is None:
+                    if i >= len(args):
+                        continue
+                    value = args[i]
+                    i += 1
+                self._value(value, options[name], is_api, folder, before)
+            elif value is not None:
+                self.unread_japanese += _japanese(value)
+            elif i < len(args) and not args[i].startswith('-'):
+                self.unread_japanese += _japanese(args[i])
+
+    def _cluster(self, arg, options, short_values, args, i):
+        """(option, value, tokens consumed) for a cluster of git short options such as -sm or -am."""
+        for k, c in enumerate(arg[1:], start=1):
+            rest = arg[k + 1:]
+            if '-' + c in options:
+                if rest:
+                    return '-' + c, rest, 0
+                return ('-' + c, args[i], 1) if i < len(args) else (None, None, 0)
+            if c in short_values:
+                if not rest and i < len(args):
+                    self.unread_japanese += _japanese(args[i])
+                    return None, None, 1
+                self.unread_japanese += _japanese(rest)
+                return None, None, 0
+        return None, None, 0
+
+    def _value(self, value, is_file, is_api, folder, before):
+        if is_api:
+            key, _, value = value.partition('=')
+            if key not in ('body', 'title'):
+                self.unread_japanese += _japanese(value)
+                return
+            if value.startswith('@'):
+                value, is_file = value[1:], True
+        if not is_file:
+            if EXPANSION.search(value) and self.expands:
+                raise ShellBuilt(self.shown)
+            self.texts.append(value)
+            return
+        if value == '-':
+            raise ShellBuilt(self.shown)
+        try:
+            text = _read_message_file(value, folder, self.shown)
+        except OSError:
+            if before:
+                raise ShellBuilt(self.shown)
+            raise
+        if before:
+            raise ShellBuilt(self.shown or _japanese(text) >= MIN_JAPANESE)
+        self.texts.append(text)
+
+
+def _read_message_file(name, folder, shown):
+    """The text of a message file named on the command line, as the shell would find it.
+
+    Raises ShellBuilt when its name holds a variable the hook does not have, and OSError
+    when the file cannot be read or is not UTF-8."""
+    if '$' in name:
+        name = os.path.expandvars(name)
+        if '$' in name:
+            raise ShellBuilt(shown)
+    if os.name == 'nt' and name.startswith('/') and shutil.which('cygpath'):
+        converted = subprocess.run(['cygpath', '-w', name], capture_output=True, text=True)
+        if converted.returncode == 0 and converted.stdout.strip():
+            name = converted.stdout.strip()
+    path = os.path.join(folder, name)
+    try:
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    except UnicodeDecodeError:
+        raise OSError(0, 'not UTF-8', name)
+    except OSError as e:
+        e.filename = name
+        raise
 
 
 def outgoing_text(command, cwd):
-    """The text the command would publish, or None when it publishes none or no Japanese can be seen in it.
+    """The texts the command would publish, joined, or None when it publishes none.
 
-    Raises ShellBuilt when the command shows Japanese that the hook cannot take out of it:
-    the shell builds the text, or the text taken out has less Japanese than the command shows."""
-    if not OUTGOING.search(command):
-        return None
-    shown = len(JAPANESE.findall(command)) >= MIN_JAPANESE
-    try:
-        text = _outgoing_text(command, cwd)
-    except ShellBuilt:
-        if not shown:
-            return None
-        raise
-    if shown and len(JAPANESE.findall(text or '')) < MIN_JAPANESE:
-        raise ShellBuilt()
-    return text
-
-
-def _outgoing_text(command, cwd):
-    try:
-        tokens = _tokens(command)
-    except ValueError:
-        raise ShellBuilt()
-    texts = []
-    moves = bool(MOVES.search(command))
-    for seg in _segments(tokens):
-        args = _git_commit_args(seg)
-        if args is not None:
-            texts += _values(args, [('-m', False), ('--message', False), ('-F', True), ('--file', True)], cwd, moves)
-            continue
-        if len(seg) >= 3 and _is_gh(seg[0]) and seg[1] in ('pr', 'issue') and seg[2] in ('create', 'edit', 'comment', 'review'):
-            texts += _values(seg[3:], [('--title', False), ('-t', False), ('--body', False), ('-b', False),
-                                       ('--body-file', True), ('-F', True)], cwd, moves)
-            continue
-        if len(seg) >= 2 and _is_gh(seg[0]) and seg[1] == 'api':
-            for field in _values(seg[2:], [('-f', False), ('--raw-field', False), ('-F', False), ('--field', False)], cwd):
-                key, _, value = field.partition('=')
-                if key in ('body', 'title'):
-                    texts.append(value)
-    if not texts:
-        return None
-    text = '\n\n'.join(texts)
-    if '$(' in command or '`' in command or '<<' in command:
-        raise ShellBuilt()
+    Raises ShellBuilt when a text going out cannot be read here as it will be sent: the shell
+    builds it, a message file is read after another command, the command is one whose text the
+    hook does not read, or an option of a posting command that the hook does not know holds
+    Japanese. Raises OSError when a message file cannot be read."""
+    reading = _Reading(command, cwd)
+    reading.read(command, before=False)
+    text = '\n\n'.join(reading.texts) if reading.texts else None
+    if reading.unread_japanese:
+        raise ShellBuilt(True)
     return text
 
 
@@ -543,13 +718,21 @@ def verdict(payload):
     try:
         text = outgoing_text(command, cwd)
     except (OSError, ShellBuilt) as e:
+        if isinstance(e, ShellBuilt) and not e.japanese:
+            return None
         if isinstance(e, OSError):
             why = f'外に出る文のファイルを読めないので、確かめられません（{e.filename}）。'
         else:
-            why = ('外に出る文をシェルが組み立てているので、確かめられません。'
-                   '文をファイルに書き、-F（gh は --body-file）で渡してください。')
+            why = ('外に出る文を、このフックはコマンドから取り出せないので、確かめられません。'
+                   '文を UTF-8 のファイルに書き、ほかのコマンドを前に付けずに -F（gh は --body-file）で渡してください。')
+        skip = text_token(command)
+        if mode == 'deny' and any(skip in typed for typed in user_typed(payload.get('transcript_path'))):
+            record(mode, None, None, 'skipped_by_user', why='unreadable')
+            return {'systemMessage': f'利用者の指示（{skip}）で、確かめられない文をそのまま出しました。'}
         record(mode, None, None, 'unchecked', why='unreadable')
-        return refused(why) if mode == 'deny' else unchecked(why.rstrip('。'))
+        if mode == 'deny':
+            return refused(why + f'利用者が自分のメッセージに {skip} と書いたときは、このコマンドをそのまま通します。')
+        return unchecked(why.rstrip('。'))
     if not text or len(JAPANESE.findall(text)) < MIN_JAPANESE:
         return None
     repo = repository(command, cwd)
