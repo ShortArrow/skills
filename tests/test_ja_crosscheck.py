@@ -199,6 +199,24 @@ def test_japanese_the_hook_can_see_but_not_take_out_is_never_passed_silently(tmp
     assert decision(out) == ('deny' if mode == 'deny' else None)
 
 
+MOVED = [
+    "printf 'fix: tidy' > msg.txt && git commit -F msg.txt",
+    "git log -1 --format=%B | tee msg.txt && git commit -F msg.txt",
+    "cd ../other && git commit -F msg.txt",
+    "pushd ../other && git commit -F msg.txt",
+    "git -C ../other commit -F msg.txt",
+    "cd ../other && gh pr comment 3 --body-file msg.txt",
+]
+
+
+@pytest.mark.parametrize('command', MOVED)
+def test_a_message_file_the_command_writes_or_reads_elsewhere_is_not_sent_as_it_stands(tmp_path, command):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    where = message_file(tmp_path, JA)
+    out = run(tmp_path, command, [checker], cwd=where)
+    assert not ran(log) and '確認しました' not in out.get('systemMessage', '')
+
+
 def test_a_japanese_heredoc_is_still_unchecked(tmp_path):
     checker, log = fake_checker(tmp_path, 'codex', findings())
     out = run(tmp_path, f"git commit -F - <<'EOF'\n{JA}\nEOF", [checker])
