@@ -22,7 +22,8 @@ the user's configuration and rules, so nothing carries over from one call to the
 
 Every check is appended to a JSON Lines record without the text: the time, the
 repository, the first 8 hex digits of the text's sha256, the outcome, the number and
-kinds of findings, the model and the seconds it took.
+kinds of findings, the model, the seconds it took and the share of Japanese in the prose.
+A text whose prose is not Japanese is recorded as not_sent, with that share.
 
 In deny mode, only the user lets a refused text through: a message the user typed that contains
 `xcheck-skip:` and the first 8 hex digits of the text's sha256. Tool results and
@@ -215,11 +216,11 @@ def prose(text):
     return re.sub(r'"[^"\n]*"', lambda m: ' ' if JAPANESE.search(m.group(0)) else m.group(0), text)
 
 
-def prose_is_japanese(text):
-    """Whether Japanese makes up at least PROSE_JAPANESE_MIN of the letters of text's prose."""
+def prose_japanese(text):
+    """The share of Japanese among the letters of text's prose, from 0 to 1."""
     p = prose(text)
     ja, latin = len(JAPANESE.findall(p)), len(LATIN.findall(p))
-    return ja + latin > 0 and ja / (ja + latin) >= PROSE_JAPANESE_MIN
+    return ja / (ja + latin) if ja + latin else 0.0
 
 
 def parse_answer(raw, text):
@@ -300,7 +301,8 @@ def record(mode, repo, text, outcome, model=None, findings=(), seconds=None, why
              'sha256_8': hashlib.sha256(text.encode('utf-8')).hexdigest()[:8] if text else None,
              'mode': mode, 'outcome': outcome, 'model': model, 'findings': len(findings),
              'kinds': [f['kind'] for f in findings],
-             'seconds': round(seconds, 1) if seconds is not None else None, 'why': why}
+             'seconds': round(seconds, 1) if seconds is not None else None, 'why': why,
+             'prose_japanese': round(prose_japanese(text), 3) if text else None}
     path = log_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -336,10 +338,13 @@ def verdict(payload):
                    '文をファイルに書き、-F（gh は --body-file）で渡してください。')
         record(mode, None, None, 'unchecked', why='unreadable')
         return deny(why) if mode == 'deny' else unchecked(why.rstrip('。'))
-    if not text or len(JAPANESE.findall(text)) < MIN_JAPANESE or not prose_is_japanese(text):
+    if not text or len(JAPANESE.findall(text)) < MIN_JAPANESE:
+        return None
+    repo = repository(command, cwd)
+    if prose_japanese(text) < PROSE_JAPANESE_MIN:
+        record(mode, repo, text, 'not_sent', why='prose_not_japanese')
         return None
     token = text_token(text)
-    repo = repository(command, cwd)
     if mode == 'deny' and any(token in typed for typed in user_typed(payload.get('transcript_path'))):
         record(mode, repo, text, 'skipped_by_user')
         return {'systemMessage': f'利用者の指示（{token}）で、別のモデルの確認を飛ばしました。'}
