@@ -5,9 +5,9 @@
 The hook runs before a commit or a GitHub post leaves the machine. When the text is
 Japanese, it asks a model other than the writer's to point out sentences whose meaning
 a reader cannot pin down. Each test fixes one of its rules: the writer's model never
-passes its own text, a text nobody checked is said to be unchecked, one call carries
-one text of one repository and nothing else, and only the user can let a refused
-text through.
+passes its own text, a text nobody checked is said to be unchecked, a call carries
+the prompt and one text and nothing of the repository, and a refused text goes out as
+it stands only when the user says so.
 """
 import hashlib
 import importlib.util

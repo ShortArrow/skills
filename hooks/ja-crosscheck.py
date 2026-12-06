@@ -5,45 +5,53 @@ runs, the hook reads the text the command carries. When it is Japanese, the text
 the first checker that answers, in the order codex, gemini. A checker is never
 `claude` and never the writer's own model.
 
-The prompt is the fixed instructions and one text, without any path or repository name,
-and the checker works in the repository the command runs in. codex is called read-only,
-ephemeral, and without the user's configuration and rules, so a codex call carries one
-text of one repository and nothing else. gemini is called read-only (approval mode
-plan) and without extensions, but it still reads the user's settings and GEMINI.md
-files: its documentation gives no option to leave them out.
+The prompt is the fixed instructions and one text, without any path or repository name.
+Each call runs in a new empty temporary folder, removed afterwards, with only the
+environment variables in CHECKER_ENV and CHECKER_ENV_PREFIXES, and every process the
+checker started is stopped once it answers or the time is up. codex is called read-only,
+ephemeral, and without the user's config.toml and rules. gemini is called in approval
+mode plan, which its documentation calls experimental, with no extension and no MCP server
+allowed; it still reads the user's own settings and ~/.gemini/GEMINI.md.
 
   - findings: in warn mode (the default) the command runs and the findings go back to
     the agent and the user; in deny mode the command is refused with them.
   - no findings: the command runs; the user sees which model checked it.
-  - no checker answered: the command runs and
-    the user and the agent are told the text is unchecked (未確認). It is never
-    reported as checked.
-  - a body the shell builds ($(...), a heredoc, backquotes), or a message file that
-    cannot be read: the text cannot be read here, so in warn mode it is unchecked,
-    and in deny mode the command is refused until the text comes in a file (-F).
-    A body the shell builds passes silently when the command itself shows no Japanese,
-    so Japanese kept in a file and pulled in with $(cat ...) is not seen.
+  - no checker answered in time, or the text is over MAX_TEXT characters: the command
+    runs in either mode, and the user and the agent are told the text is unchecked (未確認).
+    It is never reported as checked.
+  - a body the shell builds ($(...), a heredoc, backquotes, a shell variable), a message
+    file that cannot be read, or a message file read by a command that also writes files
+    or changes folder (>, tee, cd, pushd, git -C): the text cannot be read here, so in warn
+    mode it is unchecked, and in deny mode the command is refused until the text comes in
+    a file (-F) the command does not write. The same holds when the command shows Japanese
+    the hook cannot take out of it (`cd x; git commit -m ...`, `bash -c "git commit ..."`).
+    Such a command passes silently when it shows fewer than MIN_JAPANESE Japanese
+    characters, so Japanese kept in a file and pulled in with $(cat ...) is not seen.
 
 Every check is appended to a JSON Lines record without the text: the time, the
-repository, the first 8 hex digits of the text's sha256, the outcome, the number and
-kinds of findings, the model, the seconds it took and the share of Japanese in the prose.
-A text whose prose is not Japanese is recorded as not_sent, with that share.
+repository (none when the command changes folder), the first 8 hex digits of the text's
+sha256, the outcome, the number and kinds of findings, the model, the seconds it took
+and the share of Japanese in the prose. A text whose prose is not Japanese is recorded
+as not_sent, with that share.
 
-In deny mode, only the user lets a refused text through: a message the user typed that contains
-`xcheck-skip:` and the first 8 hex digits of the text's sha256. Tool results and
-injected (isMeta) entries do not count, and nothing in the command does.
+In deny mode, a text refused for its findings goes out as it stands when the user types
+a message that contains `xcheck-skip:` and the first 8 hex digits of the text's sha256;
+tool results, injected (isMeta) entries and the command itself do not count. A changed
+text is checked again, and goes out unchecked, as above, when it is over MAX_TEXT
+characters or no checker answers in time. Warn mode ignores the token.
 
 Reads the hook input on stdin. Prints a deny verdict, a systemMessage, or nothing.
 
 Environment (set by whoever starts the session, not by the agent):
-  JA_CROSSCHECK_MODE       warn (default), deny, or off: send nothing, record nothing,
-                           say nothing; any other value warns
+  JA_CROSSCHECK_MODE       warn (default), deny, or off, read in any case and without
+                           spaces; off sends, records and says nothing; any other value
+                           sends nothing and says the text is unchecked
   JA_CROSSCHECK_LOG        the record (default: $XDG_STATE_HOME/ja-crosscheck/log.jsonl,
                            or ~/.local/state/ja-crosscheck/log.jsonl)
   JA_CROSSCHECK_WRITER     the writer's model family (default: claude)
-  JA_CROSSCHECK_TIMEOUT    seconds for all checkers together (default: 45); a checker
-                           still running then is stopped with every process it started
-  JA_CROSSCHECK_CHECKERS   JSON list of [name, argv] replacing the defaults (tests)
+  JA_CROSSCHECK_TIMEOUT    seconds for all checkers together (default: 45)
+  JA_CROSSCHECK_CHECKERS   JSON list of [name, argv] replacing the defaults (tests);
+                           an empty list means the defaults
 """
 import hashlib
 import json
