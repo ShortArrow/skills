@@ -950,7 +950,8 @@ def text_token(text):
 
 
 def user_typed(transcript_path):
-    """The text of every message the user typed, from the session transcript."""
+    """The text of every message the user typed, from the session transcript; injected (isMeta)
+    entries and the summary that replaces earlier turns (isCompactSummary) are not the user's."""
     typed = []
     try:
         with open(transcript_path, encoding='utf-8') as f:
@@ -962,7 +963,7 @@ def user_typed(transcript_path):
             entry = json.loads(line)
         except ValueError:
             continue
-        if entry.get('type') != 'user' or entry.get('isMeta'):
+        if entry.get('type') != 'user' or entry.get('isMeta') or entry.get('isCompactSummary'):
             continue
         content = (entry.get('message') or {}).get('content')
         if isinstance(content, str):
