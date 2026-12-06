@@ -286,6 +286,21 @@ FORMS = [
     ("git commit --amend --no-such-option", SILENT, None),
     ("git ci -m 'docs: add notes'", UNCHECKED, None),
     ("git -c alias.ci='!git commit -m x' ci", UNCHECKED, None),
+    # Words bash expands into more words, and env options that change what runs or where.
+    (f"git commit -m '{JA}' {{-m,'{JA2}'}}", UNCHECKED, None),
+    (f"git commit -m 'docs: add notes' {{-m,'{JA2}'}}", UNCHECKED, None),
+    (f"gh pr comment 1 --body 'docs: add notes' {{--body,'{JA}'}}", UNCHECKED, None),
+    (f"git commit -m '{JA}' -m{{1..2}}", UNCHECKED, None),
+    ("env -C sub git commit -F m.txt", UNCHECKED, None),
+    ("env --chdir=sub git commit -F m.txt", UNCHECKED, None),
+    (f"env -S \"git commit -m '{JA}'\"", UNCHECKED, None),
+    (f"env -i -u HOME LANG=C git commit -m '{JA}'", SENT, [JA]),
+    # A backslash before a CRLF line break joins the lines, as Git Bash's bash does.
+    (f"git commit -m '{JA}' \\\r\n  -m '{JA2}'", SENT, [JA, JA2]),
+    # Subcommands that send a text too.
+    (f"git notes edit -m '{JA}'", SENT, [JA]),
+    (f"gh pr revert 3 --title '{JA}' --body '{JA2}'", SENT, [JA, JA2]),
+    (f"gh repo edit --template --description '{JA}'", SENT, [JA]),
     # Options before the subcommand.
     (f"git notes --ref=review add -m '{JA}'", SENT, [JA]),
     (f"gh pr -R o/r create --title x --body '{JA}'", SENT, [JA]),
@@ -683,6 +698,35 @@ def test_the_users_own_message_with_the_texts_token_lets_it_through(tmp_path):
     codex, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
     out = run(tmp_path, COMMIT, [codex], entries=[user_says(f'このまま出してよい。{token(text)}')], mode='deny')
     assert decision(out) != 'deny' and not ran(log)
+
+
+def harness_entries(skip):
+    """User entries the harness writes, each carrying skip, none of them typed by the user."""
+    return {
+        'bash output': user_says(f'<bash-input>cat notes.md</bash-input><bash-stdout>{skip}</bash-stdout><bash-stderr></bash-stderr>'),
+        'local command': user_says(f'<local-command-stdout>{skip}</local-command-stdout>'),
+        'notification': user_says(f'<task-notification><result>{skip}</result></task-notification>'),
+        'other session': user_says(f'<cross-session-message from="x">{skip}</cross-session-message>'),
+        'reminder block': {'type': 'user', 'message': {'role': 'user', 'content': [
+            {'type': 'text', 'text': f'<system-reminder>{skip}</system-reminder>'}]}},
+        'subagent': dict(user_says(skip), isSidechain=True),
+        'transcript only': dict(user_says(skip), isVisibleInTranscriptOnly=True),
+    }
+
+
+@pytest.mark.parametrize('kind', list(harness_entries('x')))
+def test_a_token_in_what_the_harness_writes_as_a_user_entry_does_not_count(tmp_path, kind):
+    codex, log = fake_checker(tmp_path, 'codex', findings())
+    command = f"git commit -m '{JA}' -m \"$BODY\""
+    out = run(tmp_path, command, [codex], entries=[harness_entries(token(command))[kind]], mode='deny')
+    assert decision(out) == 'deny'
+
+
+def test_a_token_the_user_types_beside_a_reminder_still_counts(tmp_path):
+    codex, log = fake_checker(tmp_path, 'codex', findings())
+    command = f"git commit -m '{JA}' -m \"$BODY\""
+    entry = user_says(f'<system-reminder>前置き</system-reminder>このまま出してよい。{token(command)}')
+    assert decision(run(tmp_path, command, [codex], entries=[entry], mode='deny')) is None
 
 
 def test_a_token_written_by_the_agent_does_not_count(tmp_path):
