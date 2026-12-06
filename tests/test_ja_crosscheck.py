@@ -140,8 +140,36 @@ def test_a_message_file_is_read(tmp_path):
 
 def test_a_body_the_shell_builds_is_refused_with_the_way_out(tmp_path):
     checker, log = fake_checker(tmp_path, 'codex', findings())
-    out = run(tmp_path, 'git commit -m "$(cat msg.txt)"', [checker], mode='deny')
+    out = run(tmp_path, f'git commit -m "$(cat msg.txt)" -m "{JA}"', [checker], mode='deny')
     assert decision(out) == 'deny' and '-F' in reason(out) and not ran(log)
+
+
+def test_an_english_heredoc_commit_passes_silently(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    command = "git commit -F - <<'EOF'\nfix: tidy the readme\n\nIt's shorter now.\nEOF"
+    for mode in (None, 'deny'):
+        where = tmp_path / (mode or 'warn')
+        where.mkdir()
+        assert run(where, command, [checker], mode=mode) == {}
+    assert not ran(log)
+
+
+def test_inline_code_in_an_english_message_passes_silently(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, 'git commit -m "fix: run `make test` before the build"', [checker], mode='deny')
+    assert out == {} and not ran(log)
+
+
+def test_a_command_that_posts_nothing_is_not_refused_for_its_quotes(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, "git log --grep=commit && echo it's", [checker], mode='deny')
+    assert out == {} and not ran(log)
+
+
+def test_a_japanese_heredoc_is_still_unchecked(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, f"git commit -F - <<'EOF'\n{JA}\nEOF", [checker])
+    assert '未確認' in out.get('systemMessage', '') and not ran(log)
 
 
 # --- one call carries one text of one repository, and nothing else ---------------
@@ -308,7 +336,7 @@ def test_an_unknown_mode_warns(tmp_path):
 
 def test_by_default_a_body_the_shell_builds_is_unchecked_not_refused(tmp_path):
     checker, log = fake_checker(tmp_path, 'codex', findings())
-    out = run(tmp_path, 'git commit -m "$(cat msg.txt)"', [checker])
+    out = run(tmp_path, f'git commit -m "$(cat msg.txt)" -m "{JA}"', [checker])
     assert decision(out) != 'deny' and '未確認' in out.get('systemMessage', '') and not ran(log)
 
 
