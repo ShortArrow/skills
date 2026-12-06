@@ -72,8 +72,8 @@ TIMEOUT = 45
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
 KINDS = ('nonsense', 'twisted')
-OUTGOING = re.compile(r'(?:^|[\s;&|(])git(?:\.exe)?(?:\s+-[Cc]\s+[^-\s]\S*|\s+-(?![Cc]\s)\S+)*\s+commit\b'
-                      r'|\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh\s+api\b')
+OUTGOING = re.compile(r'(?:^|[\s;&|("\'])git(?:\.exe)?(?:\s+-[Cc]\s+[^-\s]\S*|\s+-(?![Cc]\s)\S+)*\s+commit\b'
+                      r'|\bgh(?:\.exe)?\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh(?:\.exe)?\s+api\b')
 
 
 class ShellBuilt(Exception):
@@ -118,6 +118,10 @@ def _segments(tokens):
     yield segment
 
 
+def _is_gh(word):
+    return os.path.basename(word) in ('gh', 'gh.exe')
+
+
 def _git_commit_args(seg):
     if not seg or os.path.basename(seg[0]) not in ('git', 'git.exe'):
         return None
@@ -132,15 +136,20 @@ def _git_commit_args(seg):
 def outgoing_text(command, cwd):
     """The text the command would publish, or None when it publishes none or no Japanese can be seen in it.
 
-    Raises ShellBuilt when the shell builds the text and the command shows Japanese."""
+    Raises ShellBuilt when the command shows Japanese that the hook cannot take out of it:
+    the shell builds the text, or the text taken out has less Japanese than the command shows."""
     if not OUTGOING.search(command):
         return None
+    shown = len(JAPANESE.findall(command)) >= MIN_JAPANESE
     try:
-        return _outgoing_text(command, cwd)
+        text = _outgoing_text(command, cwd)
     except ShellBuilt:
-        if len(JAPANESE.findall(command)) < MIN_JAPANESE:
+        if not shown:
             return None
         raise
+    if shown and len(JAPANESE.findall(text or '')) < MIN_JAPANESE:
+        raise ShellBuilt()
+    return text
 
 
 def _outgoing_text(command, cwd):
@@ -154,11 +163,11 @@ def _outgoing_text(command, cwd):
         if args is not None:
             texts += _values(args, [('-m', False), ('--message', False), ('-F', True), ('--file', True)], cwd)
             continue
-        if len(seg) >= 3 and seg[0] == 'gh' and seg[1] in ('pr', 'issue') and seg[2] in ('create', 'edit', 'comment', 'review'):
+        if len(seg) >= 3 and _is_gh(seg[0]) and seg[1] in ('pr', 'issue') and seg[2] in ('create', 'edit', 'comment', 'review'):
             texts += _values(seg[3:], [('--title', False), ('-t', False), ('--body', False), ('-b', False),
                                        ('--body-file', True), ('-F', True)], cwd)
             continue
-        if len(seg) >= 2 and seg[0] == 'gh' and seg[1] == 'api':
+        if len(seg) >= 2 and _is_gh(seg[0]) and seg[1] == 'api':
             for field in _values(seg[2:], [('-f', False), ('--raw-field', False), ('-F', False), ('--field', False)], cwd):
                 key, _, value = field.partition('=')
                 if key in ('body', 'title'):
@@ -391,6 +400,13 @@ def as_data(name, findings):
             f'<<<FINDINGS\n{lines}\nFINDINGS>>>\n')
 
 
+def refused(why):
+    """deny(why), with the same words for the user."""
+    out = deny(why)
+    out['systemMessage'] = '止めました：' + why
+    return out
+
+
 def deny(why):
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                    'permissionDecisionReason': why}}
@@ -411,7 +427,7 @@ def verdict(payload):
             why = ('外に出る文をシェルが組み立てているので、確かめられません。'
                    '文をファイルに書き、-F（gh は --body-file）で渡してください。')
         record(mode, None, None, 'unchecked', why='unreadable')
-        return deny(why) if mode == 'deny' else unchecked(why.rstrip('。'))
+        return refused(why) if mode == 'deny' else unchecked(why.rstrip('。'))
     if not text or len(JAPANESE.findall(text)) < MIN_JAPANESE:
         return None
     repo = repository(command, cwd)
