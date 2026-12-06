@@ -989,9 +989,28 @@ def text_token(text):
     return 'xcheck-skip:' + hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]
 
 
+# Tags the harness wraps around what it writes into a user entry: the output of a ! command,
+# a local command, a background notification, a message from another session, a reminder.
+HARNESS_TAGS = ('bash-input', 'bash-stdout', 'bash-stderr', 'local-command-stdout', 'local-command-stderr',
+                'task-notification', 'cross-session-message', 'system-reminder')
+HARNESS_SPAN = re.compile(r'<(%s)\b[^>]*>.*?</\1>' % '|'.join(HARNESS_TAGS), re.DOTALL)
+HARNESS_OPEN = re.compile(r'<(?:%s)\b' % '|'.join(HARNESS_TAGS))
+
+
+def _typed_part(text):
+    """text without the spans the harness wraps in HARNESS_TAGS; nothing when such a tag is left open."""
+    text = HARNESS_SPAN.sub('', text)
+    return '' if HARNESS_OPEN.search(text) else text
+
+
 def user_typed(transcript_path):
-    """The text of every message the user typed, from the session transcript; injected (isMeta)
-    entries and the summary that replaces earlier turns (isCompactSummary) are not the user's."""
+    """The text of every message the user typed, from the session transcript.
+
+    Not the user's: injected (isMeta) entries, the summary that replaces earlier turns
+    (isCompactSummary), a subagent's entries (isSidechain), entries shown only in the
+    transcript (isVisibleInTranscriptOnly), tool results, and the spans the harness wraps in
+    HARNESS_TAGS. The transcript format is internal to Claude Code, so a new kind of entry the
+    harness writes as the user's would count until it is listed here."""
     typed = []
     try:
         with open(transcript_path, encoding='utf-8') as f:
@@ -1003,13 +1022,14 @@ def user_typed(transcript_path):
             entry = json.loads(line)
         except ValueError:
             continue
-        if entry.get('type') != 'user' or entry.get('isMeta') or entry.get('isCompactSummary'):
+        if entry.get('type') != 'user' or any(entry.get(flag) for flag in (
+                'isMeta', 'isCompactSummary', 'isSidechain', 'isVisibleInTranscriptOnly')):
             continue
         content = (entry.get('message') or {}).get('content')
         if isinstance(content, str):
-            typed.append(content)
+            typed.append(_typed_part(content))
         elif isinstance(content, list):
-            typed += [b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text']
+            typed += [_typed_part(b.get('text', '')) for b in content if isinstance(b, dict) and b.get('type') == 'text']
     return typed
 
 
