@@ -1,26 +1,32 @@
 """PreToolUse on Bash: a model other than the writer's checks Japanese text before it leaves.
 
-Before a command in POSTING runs (git commit, merge, tag and notes; gh pr and issue
-create, edit, comment, review, merge and close; gh release create and edit; gh api body and
-title fields), the hook reads the texts it carries out. When they are Japanese, they go
-to the first checker that answers, in the order codex, gemini. A checker is never
+Before a command in GIT_POSTING, GIT_NOTES or GH_POSTING runs (git commit, merge, tag,
+commit-tree, notes add and notes append; gh pr and issue create, edit, comment, close and
+reopen; gh pr review and merge; gh release, repo and label create and edit; the body and
+title fields of gh api), the hook reads the texts it sends out. When they are Japanese, they
+go to the first checker that answers, in the order codex, gemini. A checker is never
 `claude` and never the writer's own model.
 
-The hook reads each simple command of the line, `bash -c` and `eval` included, and a git
-or gh run by a path. It counts a text as read only when no option of the posting command
-that it does not know holds Japanese; Japanese in other commands, in positional words
-and in paths after `--` does not count.
+The hook splits the line the way bash does and reads each command in it, `bash -c` and
+`eval` included, and a git or gh run by a path. A text counts as read only when every word
+of the command that sends it is explained: a subcommand the hook knows, each option in the
+command's table with its value, and each text either passed on by the shell as written or
+in a UTF-8 file named with no command before it other than git add or git status.
 
 The prompt is the fixed instructions and the texts, without any path or repository name.
-Each call runs in a new temporary folder, removed afterwards, that holds only an empty
-.git, where codex and gemini stop looking upwards for AGENTS.md and GEMINI.md, and an
-empty .env, which gemini takes before any .env above it or in the home folder. A checker
-gets only the environment variables in CHECKER_ENV and CHECKER_ENV_PREFIXES, and those of
-its own vendor in VENDOR_ENV_PREFIXES. Every process the checker started is stopped once
-it answers or the time is up. codex is called read-only, ephemeral, and without the
-user's config.toml and rules; it still reads AGENTS.md in its home folder. gemini is
-called in approval mode plan, with no extension and no MCP server allowed; it still reads
-the user's own settings and ~/.gemini/GEMINI.md.
+Each call runs in a new temporary folder that holds an empty .git and an empty .env, and
+codex's answer file while codex runs; the folder is removed afterwards. codex and gemini
+stop looking upwards for AGENTS.md and GEMINI.md at that .git, and gemini's search for a
+.env ends at the empty one unless the user has set advanced.ignoreLocalEnv. From the
+session, a checker gets the environment variables in CHECKER_ENV and CHECKER_ENV_PREFIXES,
+and those of its own vendor in VENDOR_ENV_PREFIXES. Once the checker answers or the time is
+up, it is stopped with the processes it started that are still running: on Windows through
+a job object, or with taskkill /T where no job object can be made, which misses the
+children of a checker that has already exited; elsewhere through its process group. codex
+is called read-only, ephemeral, and without the user's config.toml and rules; it still
+reads AGENTS.md and .env in its home folder. gemini is called in approval mode plan, with no
+extension and no MCP server allowed; it still reads the user's own settings and
+~/.gemini/GEMINI.md.
 
   - findings: in warn mode (the default) the command runs and the findings go back to
     the agent and the user; in deny mode the command is refused with them.
@@ -29,14 +35,15 @@ the user's own settings and ~/.gemini/GEMINI.md.
     prompt's closing marker, or the hook itself failed: the command runs in either mode,
     and the user and the agent are told the text is unchecked (未確認). It is never
     reported as checked.
-  - a text the hook cannot read as it will be sent: one the shell builds ($(...), $NAME,
-    a heredoc, backquotes), a message file that cannot be read or is not UTF-8, a message
-    file named after another command that may have written it, a command whose text the
-    hook does not read (gh gist), or Japanese in an option it does not know. In warn mode
-    the text is unchecked; in deny mode the command is refused, and goes through when the
-    user types a message with `xcheck-skip:` and the first 8 hex digits of the command's
-    sha256. Such a command passes silently when neither the command nor the message file
-    shows MIN_JAPANESE Japanese characters, so Japanese pulled in with $(cat ...) is not seen.
+  - a command that sends a text with a word the hook cannot explain (an option it does not
+    know, a text the shell builds such as $(...), $NAME or backquotes, a message file read
+    after another command or from a pipe, gh api --input, a gist), or a command that names
+    git or gh with a posting word in a form the hook cannot follow (an alias, sudo, xargs,
+    pwsh -c): in warn mode the text is unchecked; in deny mode the command is refused, and
+    goes through when the user types a message with `xcheck-skip:` and the first 8 hex
+    digits of the command's sha256. Such a command passes silently when it carries no option
+    that gives a text and shows no Japanese.
+  - a text with fewer than MIN_JAPANESE Japanese characters is neither sent nor recorded.
 
 Every check is appended to a JSON Lines record without the text: the time, the
 repository (none when the command changes folder), the first 8 hex digits of the text's
@@ -46,7 +53,8 @@ as not_sent, with that share.
 
 In deny mode, a text refused for its findings goes out as it stands when the user types
 a message that contains `xcheck-skip:` and the first 8 hex digits of the text's sha256;
-tool results, injected (isMeta) entries and the command itself do not count. A changed
+tool results, injected (isMeta) entries, the summary that replaces earlier turns
+(isCompactSummary) and the command itself do not count. A changed
 text is checked again, and goes out unchecked, as above, when it is over MAX_TEXT
 characters or no checker answers in time. Warn mode ignores the token.
 
@@ -1080,8 +1088,8 @@ def checker_env(checker):
 
 
 def start_held(argv, stdin, stdout, where, env):
-    """(Popen, job) for argv, held so that stop_held can stop it and every process it starts,
-    even after it has exited. job is None where the tree is reached another way."""
+    """(Popen, job) for argv, held so that stop_held can stop it and the processes it starts.
+    job is None where no job object holds it; see stop_held for what is reached then."""
     if os.name != 'nt':
         return subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where, env=env,
                                 start_new_session=True), None
@@ -1100,7 +1108,8 @@ def start_held(argv, stdin, stdout, where, env):
 
 
 def stop_held(p, job):
-    """Stop p and every process it started, whether or not p itself is still running."""
+    """Stop p and the processes it started: all of them when a job object holds p, even after p
+    has exited; otherwise those that taskkill /T or p's process group still reaches."""
     if job:
         kernel32, handle = job
         kernel32.TerminateJobObject(handle, 1)
@@ -1123,7 +1132,7 @@ def run_checker(argv, prompt, where, seconds, env):
     """(exit code, stdout) of argv given prompt on stdin, or None when it runs past seconds.
 
     Input and output go through files, so a child that keeps them open cannot hold the
-    hook. Every process the checker started is stopped once it answers or runs past the limit.
+    hook. The checker is stopped by stop_held once it answers or runs past the limit.
     Output is read up to MAX_ANSWER bytes, and stderr is dropped unread, since it may carry
     anything the checker printed."""
     with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as out:
@@ -1144,7 +1153,8 @@ def ask(checkers, text, timeout):
     """(name, findings) of the first checker that answers, and the reasons the others did not.
 
     timeout is the limit for all checkers together, in seconds. Each checker runs in a new
-    empty folder, so it finds no AGENTS.md, GEMINI.md, settings or file tree of a repository."""
+    folder that holds only an empty .git and an empty .env, so it finds no file tree of a
+    repository there; what each still reads from the home folder is in the module docstring."""
     where = tempfile.mkdtemp(prefix='ja-crosscheck-')
     for stop in ('.git', '.env'):
         open(os.path.join(where, stop), 'w').close()
