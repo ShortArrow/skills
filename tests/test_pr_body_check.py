@@ -234,3 +234,66 @@ def test_several_paragraphs_with_no_heading_pass_without_a_template_or_on_a_larg
     other = with_shared_template(tmp_path / 'other', url='https://github.com/bigorg/project.git')
     (other / 'body.md').write_text(text, encoding='utf-8')
     assert decision(run('gh pr edit 3 --body-file body.md', other)) is None
+
+
+def edit_with(r, text):
+    (r / 'body.md').write_text(text, encoding='utf-8')
+    return run('gh pr edit 3 --body-file body.md', r)
+
+
+def test_paragraphs_before_the_first_heading_are_counted_too(tmp_path):
+    r = with_shared_template(tmp_path)
+    out = edit_with(r, 'The cache had to go first.\n\nIt shows only on a cold start.\n\n## Not checked\n\nmacOS.\n')
+    assert decision(out) == 'deny' and 'heading' in out['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_one_paragraph_before_the_first_heading_passes(tmp_path):
+    r = with_shared_template(tmp_path)
+    assert decision(edit_with(r, 'Closes #12.\n\n## Not checked\n\nmacOS.\n')) is None
+
+
+def test_a_list_or_code_after_a_paragraph_continues_it(tmp_path):
+    r = with_shared_template(tmp_path)
+    assert decision(edit_with(r, 'It refuses in these cases:\n\n- an empty answer;\n- a failing ghq.\n')) is None
+    assert decision(edit_with(r, 'Run:\n\n```sh\nmake test\n```\n\nand it ends on time.\n')) is None
+
+
+def test_a_comment_line_left_from_the_template_is_not_a_paragraph(tmp_path):
+    r = with_shared_template(tmp_path)
+    assert decision(edit_with(r, '<!-- Only what the diff cannot say. -->\n\nThe cache had to go first.\n')) is None
+    assert decision(edit_with(r, '<!--\nleft over\n-->\n\nThe cache had to go first.\n')) is None
+
+
+def test_two_paragraphs_of_text_still_count_as_two(tmp_path):
+    r = with_shared_template(tmp_path)
+    assert decision(edit_with(r, 'Run:\n\n- make test\n\nThe cache had to go first.\n')) == 'deny'
+
+
+def test_a_heading_with_nothing_under_it_is_refused(tmp_path):
+    r = with_shared_template(tmp_path)
+    for text in ('## Why\n\nThe cache had to go first.\n\n## Not checked\n',
+                 '## Why\n\n## Not checked\n\nmacOS.\n',
+                 '## Why\n\n<!-- nothing -->\n\n## Not checked\n\nmacOS.\n'):
+        out = edit_with(r, text)
+        assert decision(out) == 'deny', text
+        assert 'nothing under it' in out['hookSpecificOutput']['permissionDecisionReason'], text
+
+
+def test_a_template_with_no_headings_refuses_no_heading(tmp_path):
+    r = repo(tmp_path, template='Say why.\n')
+    out = edit_with(r, '## Why\n\nThe cache had to go first.\n\n## Notes\n\nIt shows on a cold start.\n')
+    assert decision(out) is None
+
+
+def test_when_the_user_cannot_be_read_the_section_rules_are_context(tmp_path):
+    r = with_shared_template(tmp_path)
+    (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
+    out = run('gh pr edit 3 --body-file body.md', r, user='')
+    assert decision(out) is None
+    assert 'Summary' in context(out)
+
+
+def test_every_heading_of_the_shared_template_is_read_by_its_name_alone():
+    with open(SHARED, encoding='utf-8') as f:
+        names = load().headings(f.read())
+    assert 'When it shows' not in names and 'When the change shows' in names
