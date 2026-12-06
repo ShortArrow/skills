@@ -67,7 +67,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -98,73 +97,481 @@ TEXT_END = 'TEXT>>>'
 NO_MCP_SERVER = 'ja-crosscheck-allows-no-server'
 
 class ShellBuilt(Exception):
-    """The text going out cannot be read here as it will be sent.
-
-    japanese: the command, or the message file it names as the file stands now, shows Japanese."""
-
-    def __init__(self, japanese=False):
-        super().__init__()
-        self.japanese = japanese
+    """The text going out cannot be read here as it will be sent, or the command that sends it cannot be told."""
 
 
-SEPARATORS = set(';&|\n()')
-SHELLS = {'bash', 'sh', 'zsh', 'dash', 'ksh'}
-PREFIXES = {'env', 'command', 'exec', 'nohup', 'time', 'builtin', '{', '!'}
-ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
-EXPANSION = re.compile(r'\$[A-Za-z_{(]|`')
-GIT_TEXT = {'-m': False, '--message': False, '-F': True, '--file': True}
-GH_BODY = {'--title': False, '-t': False, '--body': False, '-b': False, '--body-file': True, '-F': True}
-# The commands whose text goes out, by the words that name them, and the options that carry it:
-# option -> True when its value names a file. Short options of git that take a value but carry no text
-# are listed so that a cluster such as -sm or -am is read the way git reads it.
-POSTING = {
-    ('git', 'commit'): (GIT_TEXT, 'Cct'),
-    ('git', 'merge'): (GIT_TEXT, 'sX'),
-    ('git', 'tag'): (GIT_TEXT, 'u'),
-    ('git', 'notes', 'add'): (GIT_TEXT, 'Cc'),
-    ('git', 'notes', 'append'): (GIT_TEXT, 'Cc'),
-    ('gh', 'pr', 'create'): (GH_BODY, None),
-    ('gh', 'pr', 'edit'): (GH_BODY, None),
-    ('gh', 'pr', 'comment'): (GH_BODY, None),
-    ('gh', 'pr', 'review'): (GH_BODY, None),
-    ('gh', 'issue', 'create'): (GH_BODY, None),
-    ('gh', 'issue', 'edit'): (GH_BODY, None),
-    ('gh', 'issue', 'comment'): (GH_BODY, None),
-    ('gh', 'pr', 'merge'): ({'--subject': False, '-t': False, '--body': False, '-b': False,
-                             '--body-file': True, '-F': True}, None),
-    ('gh', 'pr', 'close'): ({'--comment': False, '-c': False}, None),
-    ('gh', 'issue', 'close'): ({'--comment': False, '-c': False}, None),
-    ('gh', 'release', 'create'): ({'--title': False, '-t': False, '--notes': False, '-n': False,
-                                   '--notes-file': True, '-F': True}, None),
-    ('gh', 'release', 'edit'): ({'--title': False, '-t': False, '--notes': False, '-n': False,
-                                 '--notes-file': True, '-F': True}, None),
-    ('gh', 'api'): ({'-f': False, '--raw-field': False, '-F': False, '--field': False}, None),
-}
-# Commands that publish a text the hook does not read.
-UNREAD = {('gh', 'gist', 'create'), ('gh', 'gist', 'edit')}
-POSTING_WORDS = {'commit', 'merge', 'tag', 'notes', 'pr', 'issue', 'api', 'release', 'gist'}
+# --- the command line, split the way bash splits it -------------------------------
+
+OPERATORS = ('&&', '||', ';;', '|&', ';', '|', '&', '(', ')')
+REDIRECTIONS = ('&>>', '<<<', '<<-', '&>', '<<', '<>', '<&', '>&', '>>', '>|', '<', '>')
+NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+ANSI_C = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f',
+          'v': '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'}
 
 
-def _tokens(command):
-    """The command's words as the shell splits them, with ; & | ( ) < > and line breaks as tokens of their own.
+class Word:
+    """A word after quote removal.
 
-    Raises ValueError when a quote is not closed."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars='();<>|&\n')
-    lexer.whitespace = ' \t\r'
-    lexer.whitespace_split = True
-    return list(lexer)
+    expanded: the shell puts something into it when the command runs, so value is not what the program gets.
+    template: the word with each $NAME and ${NAME} left as ${NAME}, or None when it holds another expansion.
+    scripts: the token lists of the commands it runs, in $(...), `...`, <(...) or >(...).
+    raw: the word as written."""
+
+    def __init__(self, value, expanded=False, template=None, scripts=(), raw=None):
+        self.value = value
+        self.expanded = expanded
+        self.template = value if template is None and not expanded else template
+        self.scripts = list(scripts)
+        self.raw = value if raw is None else raw
 
 
-def _segments(tokens):
-    """The simple commands of tokens, split at ; && || | & ( ) and line breaks."""
-    segment = []
-    for token in tokens:
-        if token and set(token) <= SEPARATORS:
-            yield segment
-            segment = []
+class Redirection:
+    """A redirection: op, the word it names, and for a heredoc its body.
+
+    literal: the shell passes the body on as written (a quoted delimiter, or a body with no $, ` or \\)."""
+
+    def __init__(self, op):
+        self.op = op
+        self.target = None
+        self.body = None
+        self.literal = True
+
+
+class _Lexer:
+    """Splits a command line into Words, Redirections and operators the way bash does: quotes,
+    $'...', a backslash before a line break, comments, heredoc bodies and substitutions."""
+
+    def __init__(self, source):
+        self.s = source
+        self.i = 0
+        self.heredocs = []
+
+    def _at(self, k=0):
+        j = self.i + k
+        return self.s[j] if j < len(self.s) else None
+
+    def tokens(self, closing=False):
+        """Words, Redirections and operators ('\\n' for a line break) up to the end or, when closing,
+        up to the ) that closes a substitution. Raises ValueError when a quote or a substitution is not closed."""
+        out = []
+        depth = 0
+        while True:
+            c = self._at()
+            if c is None:
+                if closing:
+                    raise ValueError('a substitution is not closed')
+                return out
+            if c in ' \t\r':
+                self.i += 1
+            elif c == '\\' and self._at(1) == '\n':
+                self.i += 2
+            elif c == '#':
+                end = self.s.find('\n', self.i)
+                self.i = len(self.s) if end < 0 else end
+            elif c == '\n':
+                self.i += 1
+                out.append('\n')
+                self._bodies()
+            elif c == ')' and closing and depth == 0:
+                self.i += 1
+                return out
+            elif c in '<>' and self._at(1) == '(':
+                out.append(self._word())
+            else:
+                redirection = self._redirection()
+                if redirection:
+                    out.append(redirection)
+                    continue
+                op = next((o for o in OPERATORS if self.s.startswith(o, self.i)), None)
+                if op:
+                    self.i += len(op)
+                    depth += {'(': 1, ')': -1}.get(op, 0)
+                    out.append(op)
+                else:
+                    out.append(self._word())
+
+    def _redirection(self):
+        j = self.i
+        while j < len(self.s) and self.s[j].isdigit():
+            j += 1
+        op = next((o for o in REDIRECTIONS if self.s.startswith(o, j)), None)
+        if not op or (op[0] == '&' and j > self.i):
+            return None
+        self.i = j + len(op)
+        redirection = Redirection(op)
+        if op in ('<<', '<<-'):
+            while self._at() in (' ', '\t'):
+                self.i += 1
+            start = self.i
+            redirection.target = self._word()
+            redirection.literal = any(q in self.s[start:self.i] for q in '\'"\\')
+            self.heredocs.append((redirection, op == '<<-'))
+        return redirection
+
+    def _bodies(self):
+        """Read the bodies of the heredocs started on the line just ended."""
+        for redirection, strip in self.heredocs:
+            lines = []
+            while self.i < len(self.s):
+                end = self.s.find('\n', self.i)
+                line = self.s[self.i:] if end < 0 else self.s[self.i:end]
+                self.i = len(self.s) if end < 0 else end + 1
+                if strip:
+                    line = line.lstrip('\t')
+                if line == redirection.target.value:
+                    break
+                lines.append(line + '\n')
+            redirection.body = ''.join(lines)
+            redirection.literal = redirection.literal or not re.search(r'[$`\\]', redirection.body)
+        self.heredocs = []
+
+    def _inner(self):
+        """The tokens of a substitution, the opening $( or <( already read."""
+        outer, self.heredocs = self.heredocs, []
+        tokens = self.tokens(closing=True)
+        self.heredocs = outer + self.heredocs
+        return tokens
+
+    def _word(self):
+        start = self.i
+        parts = []
+        scripts = []
+        while True:
+            c = self._at()
+            if c is None or c in ' \t\r\n;&|()' or (c in '<>' and self._at(1) != '('):
+                break
+            if c in '<>':
+                self.i += 2
+                scripts.append(self._inner())
+                parts.append(('other', ''))
+            elif c == '\\':
+                following = self._at(1)
+                self.i += 2
+                if following is not None and following != '\n':
+                    parts.append(('text', following))
+            elif c == "'":
+                end = self.s.find("'", self.i + 1)
+                if end < 0:
+                    raise ValueError('a quote is not closed')
+                parts.append(('text', self.s[self.i + 1:end]))
+                self.i = end + 1
+            elif c == '$' and self._at(1) == "'":
+                parts.append(('text', self._ansi_c()))
+            elif c == '"' or (c == '$' and self._at(1) == '"'):
+                self.i += 1 if c == '"' else 2
+                self._double(parts, scripts)
+            elif c in '$`':
+                self._expansion(parts, scripts)
+            else:
+                parts.append(('text', c))
+                self.i += 1
+        raw = self.s[start:self.i]
+        expanded = any(kind != 'text' for kind, _ in parts)
+        if not expanded:
+            return Word(''.join(text for _, text in parts), raw=raw)
+        template = None
+        if not any(kind == 'other' for kind, _ in parts):
+            template = ''.join(text if kind == 'text' else '${' + text + '}' for kind, text in parts)
+        return Word(raw, True, template, scripts, raw)
+
+    def _double(self, parts, scripts):
+        while True:
+            c = self._at()
+            if c is None:
+                raise ValueError('a quote is not closed')
+            if c == '"':
+                self.i += 1
+                return
+            if c == '\\':
+                following = self._at(1)
+                if following == '\n':
+                    self.i += 2
+                elif following in ('$', '`', '"', '\\'):
+                    parts.append(('text', following))
+                    self.i += 2
+                else:
+                    parts.append(('text', '\\'))
+                    self.i += 1
+            elif c in '$`':
+                self._expansion(parts, scripts)
+            else:
+                parts.append(('text', c))
+                self.i += 1
+
+    def _expansion(self, parts, scripts):
+        """One $... or `...`, as a part: ('param', NAME) for $NAME and ${NAME}, ('other', ...) for the rest;
+        the literal output of $(cat <<'EOF' ... EOF) is a ('text', ...) part."""
+        if self._at() == '`':
+            end = self.i + 1
+            while end < len(self.s) and self.s[end] != '`':
+                end += 2 if self.s[end] == '\\' else 1
+            if end >= len(self.s):
+                raise ValueError('a backquote is not closed')
+            scripts.append(_Lexer(self.s[self.i + 1:end]).tokens())
+            parts.append(('other', ''))
+            self.i = end + 1
+            return
+        following = self._at(1)
+        if following == '(' and self._at(2) == '(':
+            self.i += 1
+            depth = 0
+            while True:
+                c = self._at()
+                if c is None:
+                    raise ValueError('an arithmetic expansion is not closed')
+                depth += {'(': 1, ')': -1}.get(c, 0)
+                self.i += 1
+                if depth == 0:
+                    break
+            parts.append(('other', ''))
+        elif following == '(':
+            self.i += 2
+            tokens = self._inner()
+            body = _cat_heredoc(tokens)
+            if body is None:
+                scripts.append(tokens)
+                parts.append(('other', ''))
+            else:
+                parts.append(('text', body))
+        elif following == '{':
+            depth = 0
+            end = self.i + 1
+            while True:
+                if end >= len(self.s):
+                    raise ValueError('a parameter expansion is not closed')
+                depth += {'{': 1, '}': -1}.get(self.s[end], 0)
+                if depth == 0:
+                    break
+                end += 1
+            inner = self.s[self.i + 2:end]
+            parts.append(('param', inner) if NAME.fullmatch(inner) else ('other', inner))
+            self.i = end + 1
         else:
-            segment.append(token)
-    yield segment
+            name = NAME.match(self.s, self.i + 1)
+            if name:
+                parts.append(('param', name.group()))
+                self.i = name.end()
+            elif following is not None and (following.isdigit() or following in '@*#?-$!'):
+                parts.append(('other', following))
+                self.i += 2
+            else:
+                parts.append(('text', '$'))
+                self.i += 1
+
+    def _ansi_c(self):
+        """The text of $'...', its escapes decoded."""
+        self.i += 2
+        out = []
+        while True:
+            c = self._at()
+            if c is None:
+                raise ValueError('a quote is not closed')
+            if c == "'":
+                self.i += 1
+                return ''.join(out)
+            if c != '\\':
+                out.append(c)
+                self.i += 1
+                continue
+            following = self._at(1)
+            digits = re.match(r'x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}',
+                              self.s[self.i + 1:self.i + 10])
+            if following in ANSI_C:
+                out.append(ANSI_C[following])
+                self.i += 2
+            elif digits:
+                code = digits.group()
+                out.append(chr(int(code, 8) if code[0] in '01234567' else int(code[1:], 16)))
+                self.i += 1 + len(code)
+            else:
+                out.append('\\' + (following or ''))
+                self.i += 2
+
+
+def _cat_heredoc(tokens):
+    """The output of `cat <<'EOF'` with a literal body, as $(...) gives it; None for any other script."""
+    items = [token for token in tokens if token != '\n']
+    if (len(items) == 2 and isinstance(items[0], Word) and not items[0].expanded and items[0].value == 'cat'
+            and isinstance(items[1], Redirection) and items[1].op in ('<<', '<<-')
+            and items[1].literal and items[1].body is not None):
+        return items[1].body.rstrip('\n')
+    return None
+
+
+class Command:
+    """A simple command: its words, its redirections, and whether a pipe feeds it."""
+
+    def __init__(self, piped=False):
+        self.words = []
+        self.redirections = []
+        self.piped = piped
+
+
+def _commands(tokens):
+    command = Command()
+    waiting = None
+    for token in tokens:
+        if isinstance(token, Redirection):
+            command.redirections.append(token)
+            waiting = token if token.target is None else None
+        elif isinstance(token, Word):
+            if waiting:
+                waiting.target = token
+                waiting = None
+            else:
+                command.words.append(token)
+        else:
+            if command.words or command.redirections:
+                yield command
+            command = Command(piped=token in ('|', '|&'))
+            waiting = None
+    if command.words or command.redirections:
+        yield command
+
+
+# --- the commands that send a text out, and what each word of them is -------------
+
+TEXT, FILE, VALUE, FLAG, OPTIONAL, OPAQUE, FIELD, RAW_FIELD = (
+    'text', 'file', 'value', 'flag', 'optional', 'opaque', 'field', 'raw_field')
+
+
+def _table(**kinds):
+    """{option: kind} from space-separated option names given per kind.
+
+    text: its value is a text that goes out. file: its value names a file whose text goes out.
+    value: it takes a value that is not a text. flag: it takes none. optional: it takes a value only
+    joined to it. opaque: a text goes out that the hook does not read. field, raw_field: gh api fields."""
+    return {name: kind for kind, names in kinds.items() for name in names.split()}
+
+
+GIT_GLOBAL = _table(
+    value='-C -c --git-dir --work-tree --namespace --super-prefix --config-env',
+    optional='--exec-path --list-cmds',
+    flag='-p --paginate -P --no-pager --bare --no-replace-objects --literal-pathspecs --glob-pathspecs '
+         '--noglob-pathspecs --icase-pathspecs --no-optional-locks --no-advice --html-path --man-path '
+         '--info-path --version --help -v -h')
+GIT_POSTING = {
+    'commit': _table(
+        text='-m --message --trailer', file='-F --file',
+        value='-C --reuse-message -c --reedit-message --fixup --squash --author --date -t --template '
+              '--cleanup --pathspec-from-file',
+        optional='-S --gpg-sign -u --untracked-files',
+        flag='-a --all -p --patch -s --signoff -n --no-verify --verify -e --edit --no-edit --amend '
+             '--no-post-rewrite -i --include -o --only -q --quiet -v --verbose --dry-run --short --branch '
+             '--porcelain --long -z --null --allow-empty --allow-empty-message --reset-author --status '
+             '--no-status --no-gpg-sign --pathspec-file-nul --interactive'),
+    'merge': _table(
+        text='-m --message', file='-F --file',
+        value='-s --strategy -X --strategy-option --cleanup --into-name',
+        optional='-S --gpg-sign --log',
+        flag='--commit --no-commit -e --edit --no-edit --ff --no-ff --ff-only --squash --no-squash --stat -n '
+             '--no-stat --summary --no-summary --signoff --no-signoff -v --verbose -q --quiet --progress '
+             '--no-progress --allow-unrelated-histories --abort --continue --quit --verify --no-verify '
+             '--autostash --no-autostash --rerere-autoupdate --no-rerere-autoupdate --no-gpg-sign '
+             '--overwrite-ignore --no-overwrite-ignore --no-log --verify-signatures --no-verify-signatures'),
+    'tag': _table(
+        text='-m --message --trailer', file='-F --file',
+        value='-u --local-user --cleanup --contains --no-contains --merged --no-merged --sort --format --points-at',
+        optional='-n --column',
+        flag='-a --annotate -s --sign --no-sign -f --force -d --delete -v --verify -l --list -e --edit '
+             '--no-edit -i --ignore-case --omit-empty --no-column --create-reflog'),
+    'commit-tree': _table(text='-m', file='-F', value='-p', optional='-S --gpg-sign', flag='--no-gpg-sign'),
+}
+GIT_NOTES_ADD = _table(
+    text='-m --message', file='-F --file', value='-C --reuse-message -c --reedit-message',
+    optional='--separator', flag='-f --force --allow-empty --no-separator --stripspace --no-stripspace -e --edit')
+GIT_NOTES = {'add': GIT_NOTES_ADD, 'append': GIT_NOTES_ADD}
+# git subcommands that send no text out; any other word in their place, such as an alias, cannot be told.
+GIT_QUIET = set(
+    'add annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap '
+    'check-ref-format checkout cherry cherry-pick clean clone config count-objects credential describe diff '
+    'diff-files diff-index diff-tree difftool fetch for-each-ref format-patch fsck gc grep hash-object help '
+    'init lfs log ls-files ls-remote ls-tree maintenance merge-base merge-file merge-tree mergetool mv '
+    'name-rev prune pull push range-diff read-tree rebase reflog remote repack replace rerere reset restore '
+    'rev-list rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status submodule '
+    'switch symbolic-ref update-index update-ref var verify-commit verify-tag version whatchanged worktree '
+    'write-tree'.split())
+
+GH_TEXT = _table(text='-t --title -b --body', file='-F --body-file')
+GH_COMMENT = _table(text='-b --body', file='-F --body-file',
+                    flag='-e --editor --edit-last --delete-last --yes --create-if-none -w --web')
+GH_RELEASE = _table(text='-t --title -n --notes', file='-F --notes-file',
+                    value='--target --discussion-category --notes-start-tag --tag',
+                    flag='-d --draft -p --prerelease --latest --generate-notes --notes-from-tag --verify-tag '
+                         '--fail-on-no-commits')
+GH_REPO = _table(text='-d --description',
+                 value='-h --homepage -g --gitignore -l --license -p --template -s --source -r --remote -t --team '
+                       '--default-branch --add-topic --remove-topic --visibility',
+                 flag='--public --private --internal -c --clone --push --add-readme --disable-issues '
+                      '--disable-wiki --include-all-branches --accept-visibility-change-consequences')
+GH_LABEL = _table(text='-d --description', value='-c --color -n --name', flag='-f --force')
+GH_POSTING = {
+    ('pr', 'create'): {**GH_TEXT, **_table(
+        file='-T --template',
+        value='-B --base -H --head -a --assignee -l --label -m --milestone -p --project -r --reviewer --recover',
+        flag='-d --draft -f --fill --fill-first --fill-verbose -w --web --dry-run --no-maintainer-edit -e --editor')},
+    ('pr', 'edit'): {**GH_TEXT, **_table(
+        value='-B --base --add-assignee --remove-assignee --add-label --remove-label --add-project '
+              '--remove-project --add-reviewer --remove-reviewer -m --milestone',
+        flag='--remove-milestone')},
+    ('pr', 'comment'): GH_COMMENT,
+    ('pr', 'review'): _table(text='-b --body', file='-F --body-file',
+                             flag='-a --approve -c --comment -r --request-changes'),
+    ('pr', 'merge'): _table(text='-t --subject -b --body', file='-F --body-file',
+                            value='-A --author-email --match-head-commit',
+                            flag='--admin --auto -d --delete-branch --disable-auto -m --merge -r --rebase -s --squash'),
+    ('pr', 'close'): _table(text='-c --comment', flag='-d --delete-branch'),
+    ('pr', 'reopen'): _table(text='-c --comment'),
+    ('issue', 'create'): {**GH_TEXT, **_table(
+        value='-a --assignee -l --label -m --milestone -p --project -T --template --recover',
+        flag='-e --editor -w --web')},
+    ('issue', 'edit'): {**GH_TEXT, **_table(
+        value='--add-assignee --remove-assignee --add-label --remove-label --add-project --remove-project '
+              '-m --milestone',
+        flag='--remove-milestone')},
+    ('issue', 'comment'): GH_COMMENT,
+    ('issue', 'close'): _table(text='-c --comment', value='-r --reason --duplicate-of'),
+    ('issue', 'reopen'): _table(text='-c --comment'),
+    ('release', 'create'): GH_RELEASE,
+    ('release', 'edit'): GH_RELEASE,
+    ('repo', 'create'): GH_REPO,
+    ('repo', 'edit'): GH_REPO,
+    ('label', 'create'): GH_LABEL,
+    ('label', 'edit'): GH_LABEL,
+    ('api',): _table(value='-X --method -H --header -q --jq -t --template --cache -p --preview --hostname',
+                     raw_field='-f --raw-field', field='-F --field', opaque='--input',
+                     flag='-i --include --paginate --slurp --silent --verbose'),
+    # A gist carries whole files; the hook reads none of them.
+    ('gist', 'create'): None,
+    ('gist', 'edit'): None,
+}
+GH_REPO_OPTION = _table(value='-R --repo', flag='-h --help')
+# gh api fields whose value is a text that goes out.
+API_TEXT = {'body', 'title'}
+# gh commands that send no text out, by group; a group of None sends none in any subcommand.
+GH_QUIET = {
+    'pr': set('list view checkout checks diff ready status lock unlock update-branch revert'.split()),
+    'issue': set('list view status delete transfer pin unpin lock unlock develop'.split()),
+    'release': set('list view download delete delete-asset upload verify verify-asset'.split()),
+    'repo': set('clone view list fork sync delete archive unarchive rename set-default deploy-key autolink '
+                'gitignore license'.split()),
+    'label': set('list delete clone'.split()),
+    'gist': set('list view clone delete rename'.split()),
+    **{group: None for group in 'auth browse codespace cs gpg-key ssh-key run workflow search secret variable '
+                                'cache config extension ext alias completion status org ruleset attestation '
+                                'help version co'.split()},
+}
+
+SHELLS = {'bash', 'sh', 'zsh', 'dash', 'ksh'}
+RESERVED = {'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'}
+WRAPPERS = {'command', 'exec', 'nohup', 'builtin'}
+# Programs that only pass a heredoc on as data.
+DATA = {'cat', 'tee'}
+ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*\+?=')
+POSTING_PROGRAM = re.compile(r'(?<![\w.-])(?:git|gh)(?:\.exe)?(?![\w-])', re.IGNORECASE)
+POSTING_WORD = re.compile(r'(?<![\w-])(?:commit|commit-tree|merge|tag|notes|pr|issue|api|release|gist|repo|label)(?![\w-])')
+# An option that may carry a text, in a command the hook cannot tell.
+TEXTISH = re.compile(r'(?:^|[\s\'"(=])(?:-[A-Za-z]*[mFbt]|--(?:mes|fil|bod|tit|not|com|sub|des|fie|raw|inp|tra)[a-z-]*)')
 
 
 def _program(word):
@@ -173,200 +580,329 @@ def _program(word):
     return name[:-4] if name.endswith('.exe') else name
 
 
-def _expands(command):
-    """Whether the shell expands $NAME, ${...}, $(...) or `...` somewhere outside single quotes."""
-    quote = None
-    i = 0
-    while i < len(command):
-        c = command[i]
-        if quote == "'":
-            if c == "'":
-                quote = None
-        elif c == '\\':
-            i += 1
-        elif quote is None and c == "'":
-            quote = c
-        elif c == '"':
-            quote = None if quote == '"' else '"'
-        elif c == '`' or (c == '$' and EXPANSION.match(command, i)):
-            return True
-        i += 1
-    return False
+def _raw(words):
+    return ' '.join(word.raw for word in words)
 
 
-def _japanese(s):
-    return len(JAPANESE.findall(s))
+def _harmless(command):
+    """git add or git status with nothing redirected: it writes no file a later command could send."""
+    words = command.words
+    return (len(words) >= 2 and not command.redirections and not any(w.expanded for w in words)
+            and _program(words[0].value) == 'git' and words[1].value in ('add', 'status'))
 
 
 class _Reading:
-    """What one command gives out: its texts, and the Japanese it shows where a text could be."""
+    """What a command line sends out: its texts, and whether a command around them cannot be explained.
 
-    def __init__(self, command, cwd):
-        self.command = command
+    A command that sends a text is explained when every word of it is: its subcommand, each option
+    and its value, and where each text comes from. A command that is not explained leaves the line
+    unexplained when it carries an option that gives a text, or shows Japanese."""
+
+    def __init__(self, cwd):
         self.cwd = cwd
-        self.shown = _japanese(command) >= MIN_JAPANESE
-        self.expands = _expands(command)
         self.texts = []
-        self.unread_japanese = 0
-        self.posting = False
+        self.unexplained = False
 
-    def read(self, command, before, depth=0):
-        """Read every posting command in command; before: a command ran ahead of it."""
+    def line(self, source, before=False, depth=0):
+        """Read the commands of source; before: a command ran ahead of it on the line."""
         try:
-            tokens = _tokens(command)
+            tokens = _Lexer(source).tokens()
         except ValueError:
-            if re.search(r'\b(?:git|gh)\b', command) and re.search(r'\b(?:' + '|'.join(POSTING_WORDS) + r')\b', command):
-                raise ShellBuilt(self.shown)
+            self._unknown(source)
             return
-        for seg in _segments(tokens):
-            seg = self._strip(seg)
-            if not seg:
-                continue
-            self._segment(seg, before, depth)
-            before = True
+        self.script(tokens, before, depth)
 
-    def _strip(self, seg):
-        """seg without redirections, leading assignments and wrapper words."""
-        words = []
-        skip = False
-        for token in seg:
-            if skip:
-                skip = False
-            elif token and set(token) <= set('<>&'):
-                if '<<' in token and self.posting_in(seg):
-                    raise ShellBuilt(self.shown)
-                if words and words[-1].isdigit():
-                    words.pop()
-                skip = True
-            else:
-                words.append(token)
-        while words and (words[0] in PREFIXES or ASSIGNMENT.match(words[0])):
-            words.pop(0)
-        return words
+    def script(self, tokens, before, depth):
+        for command in _commands(tokens):
+            self.command(command, before, depth)
+            before = before or not _harmless(command)
 
-    def posting_in(self, seg):
-        return any(_program(w) in ('git', 'gh') for w in seg) and any(w in POSTING_WORDS for w in seg)
+    def _undecided(self, text):
+        if TEXTISH.search(text) or JAPANESE.search(text):
+            self.unexplained = True
 
-    def _segment(self, seg, before, depth):
-        program = _program(seg[0])
-        if program in SHELLS and '-c' in seg[1:-1] and depth < 3:
-            self.read(seg[seg.index('-c', 1) + 1], before, depth + 1)
-            return
-        if program == 'eval' and depth < 3:
-            self.read(' '.join(seg[1:]), before, depth + 1)
-            return
-        if program not in ('git', 'gh'):
-            if self.posting_in(seg):
-                raise ShellBuilt(self.shown)
-            return
-        folder = self.cwd
-        args = seg[1:]
-        if program == 'git':
-            while args and args[0].startswith('-'):
-                if args[0] in ('-C', '-c', '--git-dir', '--work-tree', '--namespace') and len(args) > 1:
-                    if args[0] == '-C':
-                        folder = os.path.join(folder, args[1])
-                    args = args[2:]
+    def _unknown(self, text):
+        """A command the hook cannot follow: it counts only when it looks like one that sends a text."""
+        if POSTING_PROGRAM.search(text) and POSTING_WORD.search(text):
+            self._undecided(text)
+
+    def command(self, command, before, depth):
+        for word in command.words + [r.target for r in command.redirections if r.target]:
+            for script in word.scripts:
+                if depth < 3:
+                    self.script(script, before, depth + 1)
                 else:
-                    args = args[1:]
-        for words, (options, short_values) in POSTING.items():
-            n = len(words) - 1
-            if tuple([program] + args[:n]) == words:
-                self.posting = True
-                self._options(words, args[n:], options, short_values, folder, before)
-                return
-        for words in UNREAD:
-            if tuple([program] + args[:len(words) - 1]) == words:
-                raise ShellBuilt(self.shown)
+                    self._unknown(word.raw)
+        words = list(command.words)
+        while words and (ASSIGNMENT.match(words[0].raw)
+                         or (not words[0].expanded and words[0].value in RESERVED | WRAPPERS)):
+            words.pop(0)
+        if words and not words[0].expanded and words[0].value == 'env':
+            words.pop(0)
+            while words and (words[0].value.startswith('-') or ASSIGNMENT.match(words[0].raw)):
+                words = words[2:] if words[0].value in ('-u', '--unset', '-C', '--chdir', '-S') else words[1:]
+        if not words:
+            return
+        program = None if words[0].expanded else _program(words[0].value)
+        bodies = [r.body for r in command.redirections if r.op in ('<<', '<<-') and r.body]
+        if program in SHELLS:
+            self._shell(command, words, bodies, before, depth)
+        elif program == 'eval':
+            if any(word.expanded for word in words[1:]) or depth >= 3:
+                self._unknown(_raw(words))
+            else:
+                self.line(' '.join(word.value for word in words[1:]), before, depth + 1)
+        elif program == 'git':
+            self._git(command, words, before)
+        elif program == 'gh':
+            self._gh(command, words, before)
+        else:
+            self._unknown('\n'.join([_raw(words)] + ([] if program in DATA else bodies)))
 
-    def _options(self, words, args, options, short_values, folder, before):
-        is_api = words == ('gh', 'api')
+    def _shell(self, command, words, bodies, before, depth):
+        args = words[1:]
+        given = False
         i = 0
-        after_dash = False
-        while i < len(args):
-            arg = args[i]
+        while i < len(args) and not args[i].expanded:
+            value = args[i].value
+            if value in ('--', '-'):
+                i += 1
+                break
+            if value in ('-o', '+o', '-O', '+O', '--rcfile', '--init-file'):
+                i += 2
+            elif value[:1] in '-+' and len(value) > 1:
+                given = given or (value[1] != '-' and 'c' in value[1:])
+                i += 1
+            else:
+                break
+        if not given:
+            heredoc = next((r for r in command.redirections if r.op in ('<<', '<<-')), None)
+            if heredoc and heredoc.literal and heredoc.body is not None and depth < 3:
+                self.line(heredoc.body, before, depth + 1)
+            else:
+                self._unknown('\n'.join([_raw(words)] + bodies))
+            return
+        if i >= len(args):
+            return
+        if args[i].expanded or depth >= 3:
+            self._unknown(_raw(words))
+            return
+        self.line(args[i].value, before, depth + 1)
+
+    def _git(self, command, words, before):
+        raw = _raw(words)
+        folder = self.cwd
+        args = words[1:]
+        i = 0
+        while i < len(args) and args[i].raw.startswith('-'):
+            if args[i].expanded:
+                self._undecided(raw)
+                return
+            name, joined, _ = args[i].value.partition('=')
+            kind = GIT_GLOBAL.get(name)
+            if kind is None:
+                self._undecided(raw)
+                return
+            if kind == VALUE and not joined:
+                i += 1
+                if i >= len(args):
+                    return
+                if name == '-C':
+                    folder = None if folder is None or args[i].expanded else os.path.join(folder, args[i].value)
+                self._unknown(args[i].raw)
             i += 1
-            if after_dash or not arg.startswith('-') or arg == '-':
+        if i >= len(args):
+            return
+        if args[i].expanded:
+            self._undecided(raw)
+            return
+        sub, rest = args[i].value, args[i + 1:]
+        if sub == 'notes':
+            j = 0
+            while j < len(rest) and rest[j].value.startswith('--ref'):
+                j += 1 if '=' in rest[j].value else 2
+            if j < len(rest) and not rest[j].expanded and rest[j].value in GIT_NOTES:
+                self._options(command, GIT_NOTES[rest[j].value], rest[j + 1:], folder, before, True, raw)
+        elif sub in GIT_POSTING:
+            self._options(command, GIT_POSTING[sub], rest, folder, before, True, raw)
+        elif sub in GIT_QUIET:
+            self._unknown(_raw(rest))
+        else:
+            self._undecided(raw)
+
+    def _gh(self, command, words, before):
+        raw = _raw(words)
+        path, rest = [], []
+        args = words[1:]
+        i = 0
+        while i < len(args):
+            word = args[i]
+            wanted = 1 if path == ['api'] else 2
+            if len(path) >= wanted:
+                rest.append(word)
+                i += 1
+            elif word.expanded:
+                self._undecided(raw)
+                return
+            elif not word.value.startswith('-'):
+                path.append(word.value)
+                i += 1
+            elif word.value in ('-R', '--repo'):
+                rest += args[i:i + 2]
+                i += 2
+            elif word.value.startswith(('--repo=', '-R')):
+                rest.append(word)
+                i += 1
+            elif word.value in ('-h', '--help', '--version'):
+                return
+            else:
+                self._undecided(raw)
+                return
+        if not path:
+            return
+        key = tuple(path)
+        if key in GH_POSTING:
+            if GH_POSTING[key] is None:
+                self.unexplained = True
+            else:
+                self._options(command, {**GH_REPO_OPTION, **GH_POSTING[key]}, rest, self.cwd, before, False, raw)
+        elif path[0] in GH_QUIET and (GH_QUIET[path[0]] is None or len(path) < 2 or path[1] in GH_QUIET[path[0]]):
+            self._unknown(_raw(rest))
+        else:
+            self._undecided(raw)
+
+    def _options(self, command, table, args, folder, before, git, raw):
+        """Read the options of a command that sends a text; git: long options may be shortened, as git allows."""
+        explained = True
+        carries = False
+        i = 0
+        while i < len(args):
+            word = args[i]
+            i += 1
+            if word.expanded:
+                explained = False
                 continue
-            if arg == '--':
-                after_dash = True
+            option = word.value
+            if option == '--':
+                break
+            if not option.startswith('-') or option == '-':
                 continue
-            name, value = arg, None
-            if arg.startswith('--') and '=' in arg:
-                name, value = arg.split('=', 1)
-            elif not arg.startswith('--') and arg not in options and short_values is not None:
-                name, value, consumed = self._cluster(arg, options, short_values, args, i)
-                i += consumed
-                if name is None:
+            if option.startswith('--'):
+                name, joined, value = option.partition('=')
+                kind = table.get(name) or (_git_long(name, table) if git else None)
+                if kind is None:
+                    explained = False
                     continue
-            elif not arg.startswith('--') and arg not in options:
-                for option in options:
-                    if not option.startswith('--') and arg.startswith(option):
-                        name, value = option, arg[len(option):]
-                        break
-            if name in options:
-                if value is None:
-                    if i >= len(args):
-                        continue
+                if kind in (FLAG, OPTIONAL):
+                    continue
+                if joined:
+                    value = Word(value)
+                elif i < len(args):
                     value = args[i]
                     i += 1
-                self._value(value, options[name], is_api, folder, before)
-            elif value is not None:
-                self.unread_japanese += _japanese(value)
-            elif i < len(args) and not args[i].startswith('-'):
-                self.unread_japanese += _japanese(args[i])
+                else:
+                    continue
+            else:
+                kind, value, i, known = _cluster(option, table, args, i)
+                explained = explained and known
+                if kind is None:
+                    continue
+            read, text = self._value(command, kind, value, folder, before)
+            explained = explained and read
+            carries = carries or text
+        if not explained and (carries or JAPANESE.search(raw)):
+            self.unexplained = True
 
-    def _cluster(self, arg, options, short_values, args, i):
-        """(option, value, tokens consumed) for a cluster of git short options such as -sm or -am."""
-        for k, c in enumerate(arg[1:], start=1):
-            rest = arg[k + 1:]
-            if '-' + c in options:
-                if rest:
-                    return '-' + c, rest, 0
-                return ('-' + c, args[i], 1) if i < len(args) else (None, None, 0)
-            if c in short_values:
-                if not rest and i < len(args):
-                    self.unread_japanese += _japanese(args[i])
-                    return None, None, 1
-                self.unread_japanese += _japanese(rest)
-                return None, None, 0
-        return None, None, 0
+    def _value(self, command, kind, value, folder, before):
+        """(whether the value was read, whether a text goes out through it)."""
+        if kind == VALUE:
+            return True, False
+        if kind == OPAQUE:
+            return False, True
+        if kind == FILE:
+            return self._file(command, value, folder, before), True
+        if value.expanded:
+            return False, True
+        if kind == TEXT:
+            self.texts.append(value.value)
+            return True, True
+        key, _, content = value.value.partition('=')
+        if kind == FIELD and content.startswith('@'):
+            if key not in API_TEXT:
+                return False, True
+            return self._file(command, Word(content[1:]), folder, before), True
+        if key in API_TEXT:
+            self.texts.append(content)
+            return True, True
+        japanese = bool(JAPANESE.search(content))
+        return not japanese, japanese
 
-    def _value(self, value, is_file, is_api, folder, before):
-        if is_api:
-            key, _, value = value.partition('=')
-            if key not in ('body', 'title'):
-                self.unread_japanese += _japanese(value)
-                return
-            if value.startswith('@'):
-                value, is_file = value[1:], True
-        if not is_file:
-            if EXPANSION.search(value) and self.expands:
-                raise ShellBuilt(self.shown)
-            self.texts.append(value)
-            return
-        if value == '-':
-            raise ShellBuilt(self.shown)
-        try:
-            text = _read_message_file(value, folder, self.shown)
-        except OSError:
-            if before:
-                raise ShellBuilt(self.shown)
-            raise
-        if before:
-            raise ShellBuilt(self.shown or _japanese(text) >= MIN_JAPANESE)
-        self.texts.append(text)
+    def _file(self, command, word, folder, before):
+        """Read the message file word names; False when its text cannot be known before the command runs."""
+        if word.value == '-' and not word.expanded:
+            return self._stdin(command)
+        if before or folder is None:
+            return False
+        name = word.value
+        if word.expanded:
+            if word.template is None:
+                return False
+            name = os.path.expandvars(word.template)
+            if '$' in name:
+                return False
+        self.texts.append(_read_message_file(name, folder))
+        return True
+
+    def _stdin(self, command):
+        if command.piped:
+            return False
+        for redirection in reversed(command.redirections):
+            if redirection.op in ('<<', '<<-'):
+                if redirection.body is None or not redirection.literal:
+                    return False
+                self.texts.append(redirection.body)
+                return True
+            if redirection.op == '<<<':
+                if redirection.target is None or redirection.target.expanded:
+                    return False
+                self.texts.append(redirection.target.value + '\n')
+                return True
+            if redirection.op in ('<', '<&', '<>'):
+                return False
+        return False
 
 
-def _read_message_file(name, folder, shown):
+def _git_long(name, table):
+    """The kind of a long git option written as --no-<option> or shortened to a prefix only one option has."""
+    if name.startswith('--no-') and '--' + name[5:] in table:
+        return FLAG
+    found = [option for option in table if option.startswith('--') and option.startswith(name)]
+    return table[found[0]] if len(found) == 1 else None
+
+
+def _cluster(option, table, args, i):
+    """(kind, value, next index, all letters known) for a cluster of short options such as -sm or -am."""
+    for k, letter in enumerate(option[1:], start=1):
+        kind = table.get('-' + letter)
+        if kind is None:
+            return None, None, i, False
+        if kind == FLAG:
+            continue
+        if kind == OPTIONAL:
+            return None, None, i, True
+        rest = option[k + 1:]
+        if rest:
+            return kind, Word(rest), i, True
+        if i < len(args):
+            return kind, args[i], i + 1, True
+        return None, None, i, True
+    return None, None, i, True
+
+
+def _read_message_file(name, folder):
     """The text of a message file named on the command line, as the shell would find it.
 
-    Raises ShellBuilt when its name holds a variable the hook does not have, and OSError
-    when the file cannot be read or is not UTF-8."""
-    if '$' in name:
-        name = os.path.expandvars(name)
-        if '$' in name:
-            raise ShellBuilt(shown)
+    Raises OSError when the file cannot be read or is not UTF-8."""
     if os.name == 'nt' and name.startswith('/') and shutil.which('cygpath'):
         converted = subprocess.run(['cygpath', '-w', name], capture_output=True, text=True)
         if converted.returncode == 0 and converted.stdout.strip():
@@ -383,18 +919,15 @@ def _read_message_file(name, folder, shown):
 
 
 def outgoing_text(command, cwd):
-    """The texts the command would publish, joined, or None when it publishes none.
+    """The texts the command would send out, joined, or None when it sends none.
 
-    Raises ShellBuilt when a text going out cannot be read here as it will be sent: the shell
-    builds it, a message file is read after another command, the command is one whose text the
-    hook does not read, or an option of a posting command that the hook does not know holds
-    Japanese. Raises OSError when a message file cannot be read."""
-    reading = _Reading(command, cwd)
-    reading.read(command, before=False)
-    text = '\n\n'.join(reading.texts) if reading.texts else None
-    if reading.unread_japanese:
-        raise ShellBuilt(True)
-    return text
+    Raises ShellBuilt when a command that may send a text cannot be explained word by word, and
+    OSError when a message file cannot be read."""
+    reading = _Reading(cwd)
+    reading.line(command)
+    if reading.unexplained:
+        raise ShellBuilt()
+    return '\n\n'.join(reading.texts) if reading.texts else None
 
 
 def default_checkers(schema_file, out_file, folder):
@@ -735,8 +1268,6 @@ def verdict(payload):
     try:
         text = outgoing_text(command, cwd)
     except (OSError, ShellBuilt) as e:
-        if isinstance(e, ShellBuilt) and not e.japanese:
-            return None
         if isinstance(e, OSError):
             why = f'外に出る文のファイルを読めないので、確かめられません（{e.filename}）。'
         else:
