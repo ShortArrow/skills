@@ -36,7 +36,8 @@ injected (isMeta) entries do not count, and nothing in the command does.
 Reads the hook input on stdin. Prints a deny verdict, a systemMessage, or nothing.
 
 Environment (set by whoever starts the session, not by the agent):
-  JA_CROSSCHECK_MODE       warn (default) or deny; any other value warns
+  JA_CROSSCHECK_MODE       warn (default), deny, or off: send nothing, record nothing,
+                           say nothing; any other value warns
   JA_CROSSCHECK_LOG        the record (default: $XDG_STATE_HOME/ja-crosscheck/log.jsonl,
                            or ~/.local/state/ja-crosscheck/log.jsonl)
   JA_CROSSCHECK_WRITER     the writer's model family (default: claude)
@@ -396,6 +397,8 @@ def deny(why):
 
 
 def verdict(payload):
+    if os.environ.get('JA_CROSSCHECK_MODE') == 'off':
+        return None
     mode = 'deny' if os.environ.get('JA_CROSSCHECK_MODE') == 'deny' else 'warn'
     command = (payload.get('tool_input') or {}).get('command') or ''
     cwd = payload.get('cwd') or os.getcwd()
