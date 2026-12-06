@@ -297,6 +297,7 @@ FORMS = [
     (f"env -i -u HOME LANG=C git commit -m '{JA}'", SENT, [JA]),
     # A backslash before a CRLF line break joins the lines, as Git Bash's bash does.
     (f"git commit -m '{JA}' \\\r\n  -m '{JA2}'", SENT, [JA, JA2]),
+    (f"git commit -m '{JA}'\\\r\n  -m '{JA2}'", SENT, [JA, JA2]),
     # Subcommands that send a text too.
     (f"git notes edit -m '{JA}'", SENT, [JA]),
     (f"gh pr revert 3 --title '{JA}' --body '{JA2}'", SENT, [JA, JA2]),
