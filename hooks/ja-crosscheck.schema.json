@@ -29,7 +29,6 @@
             "type": "string",
             "enum": [
               "nonsense",
-              "ambiguous",
               "twisted"
             ]
           }

@@ -62,7 +62,7 @@ LATIN = re.compile(r'[A-Za-z]')
 MAX_TEXT = 8000
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
-KINDS = ('nonsense', 'ambiguous', 'twisted')
+KINDS = ('nonsense', 'twisted')
 
 
 class ShellBuilt(Exception):
