@@ -172,10 +172,10 @@ def test_an_english_heredoc_commit_passes_silently(tmp_path):
     assert not ran(log)
 
 
-def test_inline_code_in_an_english_message_passes_silently(tmp_path):
+def test_backquotes_in_a_double_quoted_message_are_a_command_and_leave_it_unchecked(tmp_path):
     checker, log = fake_checker(tmp_path, 'codex', findings())
     out = run(tmp_path, 'git commit -m "fix: run `make test` before the build"', [checker], mode='deny')
-    assert out == {} and not ran(log)
+    assert decision(out) == 'deny' and not ran(log)
 
 
 def test_a_command_that_posts_nothing_is_not_refused_for_its_quotes(tmp_path):
@@ -228,9 +228,9 @@ def test_a_message_file_the_command_writes_or_reads_elsewhere_is_not_sent_as_it_
     assert not ran(log) and '確認しました' not in out.get('systemMessage', '')
 
 
-def test_a_japanese_heredoc_is_still_unchecked(tmp_path):
+def test_a_japanese_heredoc_the_shell_expands_is_unchecked(tmp_path):
     checker, log = fake_checker(tmp_path, 'codex', findings())
-    out = run(tmp_path, f"git commit -F - <<'EOF'\n{JA}\nEOF", [checker])
+    out = run(tmp_path, f"git commit -F - <<EOF\n{JA}\n$(date)\nEOF", [checker])
     assert '未確認' in out.get('systemMessage', '') and not ran(log)
 
 
@@ -251,8 +251,48 @@ FORMS = [
     (f"\"C:\\Program Files\\Git\\cmd\\git.exe\" commit -m '{JA}'", SENT, [JA]),
     (f"git -C \"my dir\" commit -m '{JA}'", SENT, [JA]),
     ("git -C sub commit -F m.txt", SENT, [JA2]),
-    # Japanese in an option the hook does not read.
-    (f"git commit -m '{JA}' --trailer 'Note: {JA2}'", UNCHECKED, None),
+    # A trailer is part of the message.
+    (f"git commit -m '{JA}' --trailer 'Note: {JA2}'", SENT, [JA, JA2]),
+    # Lines joined with a backslash, and comments, read the way bash reads them.
+    (f"git commit -m '{JA}' \\\n  -m '{JA2}'", SENT, [JA, JA2]),
+    (f"gh pr create --title '{JA}' \\\n  --body '{JA2}'", SENT, [JA, JA2]),
+    ("gh pr create \\\n  --title 'fix: tidy' \\\n  --body-file m.txt", SENT, [JA]),
+    (f"git add -A # stage\ngit commit -m '{JA}'", SENT, [JA]),
+    (f"git status # check\ngh pr comment 1 --body '{JA}'", SENT, [JA]),
+    (f"git commit -m '{JA}' # {JA2}", SENT, [JA]),
+    (f"# git commit -m '{JA}'", SILENT, None),
+    # Texts the shell passes on as written.
+    (f"git commit -m $'{JA}\\n\\n{JA2}'", SENT, [JA, JA2]),
+    (f"git commit -m \"$(cat <<'EOF'\n{JA}\n\n{JA2}\nEOF\n)\"", SENT, [JA, JA2]),
+    (f"git commit -F - <<'EOF'\n{JA}\nEOF", SENT, [JA]),
+    (f"git commit -F - <<EOF\n{JA} $HOME\nEOF", UNCHECKED, None),
+    # Shells and wrappers.
+    (f"git commit -m '{JA}' && bash -lc \"git commit --amend -m '{JA2}'\"", SENT, [JA, JA2]),
+    (f"bash -ec \"git commit -m '{JA}'\"", SENT, [JA]),
+    (f"if true; then git commit -m '{JA}'; fi", SENT, [JA]),
+    (f"sh -c 'git commit -m \"$1\"' _ '{JA}'", UNCHECKED, None),
+    (f"bash -c 'git commit -m \"$0\"' '{JA}'", UNCHECKED, None),
+    (f"pwsh -c \"git commit -m '{JA}'\"", UNCHECKED, None),
+    (f"sudo git commit -m '{JA}'", UNCHECKED, None),
+    (f"echo '{JA}' | xargs -I{{}} git commit -m {{}}", UNCHECKED, None),
+    (f"git commit -F <(printf '{JA}')", UNCHECKED, None),
+    (f"echo \"git commit -m '{JA}'\"", UNCHECKED, None),
+    # Options git takes by a prefix, options the hook does not know, and aliases.
+    (f"git commit -m '{JA2}' --fil=m.txt", SENT, [JA2, JA]),
+    ("git commit --fil m.txt", SENT, [JA]),
+    (f"git commit --mess='{JA}'", SENT, [JA]),
+    ("git commit -m 'docs: add notes' --no-such-option", UNCHECKED, None),
+    ("git commit --amend --no-such-option", SILENT, None),
+    ("git ci -m 'docs: add notes'", UNCHECKED, None),
+    ("git -c alias.ci='!git commit -m x' ci", UNCHECKED, None),
+    # Options before the subcommand.
+    (f"git notes --ref=review add -m '{JA}'", SENT, [JA]),
+    (f"gh pr -R o/r create --title x --body '{JA}'", SENT, [JA]),
+    # A body gh api reads from a file or from stdin.
+    (f"gh api repos/o/r/issues -f title='{JA}' --input body.json", UNCHECKED, None),
+    ("gh api repos/o/r/issues/1/comments --input body.json", UNCHECKED, None),
+    (f"echo '{{\"body\":\"{JA}\"}}' | gh api repos/o/r/issues/1/comments --input -", UNCHECKED, None),
+    ("gh api graphql -F query=@q.graphql", UNCHECKED, None),
     # Other commands that publish a text.
     (f"git merge --no-ff topic -m '{JA}'", SENT, [JA]),
     (f"git notes add -m '{JA}'", SENT, [JA]),
@@ -272,7 +312,10 @@ FORMS = [
     # A message file another command may have written first.
     ("cp ../r2/ja.txt m.txt && git commit -F m.txt", UNCHECKED, None),
     ("sed -i s/a/b/ m.txt && git commit -F m.txt", UNCHECKED, None),
-    ("git status\ngit commit -F m.txt", UNCHECKED, None),
+    ("cd sub && git commit -F m.txt", UNCHECKED, None),
+    # git add and git status write no file in the folder.
+    ("git status\ngit commit -F m.txt", SENT, [JA]),
+    ("git add -A && git commit -F m.txt", SENT, [JA]),
     # A message file the hook cannot decode.
     ("git commit -F sjis.txt", UNCHECKED, None),
     # Japanese that is not the text going out.
@@ -280,6 +323,9 @@ FORMS = [
     (f"git commit -m 'docs: add notes' -- 'docs/{NAME}.md'", SILENT, None),
     (f"echo '{JA}' && git commit -m 'docs: add notes'", SILENT, None),
     (f"gh api repos/o/r/contents/{NAME}.txt", SILENT, None),
+    ("git commit --author='山田 太郎 <y@example.com>' -m 'docs: add notes'", SILENT, None),
+    ("cat > m2.txt <<'EOF'\nこれは git commit の説明です\nEOF\ngit commit -m 'docs: add notes'", SILENT, None),
+    ("git log --grep=commit --oneline", SILENT, None),
 ]
 
 
@@ -569,9 +615,12 @@ def gone_soon(pid, seconds=5):
 @pytest.mark.parametrize('then_sleep, timeout', [(30, 4), (0, 20)], ids=['late', 'answered'])
 def test_no_process_a_checker_started_outlives_the_check(tmp_path, then_sleep, timeout):
     checker, pid_file = spawning_checker(tmp_path, 'codex', findings(), then_sleep)
-    run(tmp_path, COMMIT, [checker], timeout=timeout)
+    temp = tmp_path / 'temp'
+    temp.mkdir()
+    run(tmp_path, COMMIT, [checker], timeout=timeout, env_extra={'TEMP': str(temp), 'TMP': str(temp), 'TMPDIR': str(temp)})
     assert pid_file.exists()
     assert gone_soon(int(pid_file.read_text()))
+    assert not list(temp.glob('ja-crosscheck-*'))
 
 
 def test_claude_is_never_asked_whoever_wrote_the_text(tmp_path):
@@ -659,6 +708,18 @@ def test_a_token_echoed_by_a_command_does_not_count(tmp_path):
     meta = dict(user_says(token(text)), isMeta=True)
     out = run(tmp_path, COMMIT, [codex], entries=[echoed, meta], mode='deny')
     assert decision(out) == 'deny'
+
+
+def test_a_token_in_a_summary_of_the_conversation_does_not_count(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    command = f"git commit -m '{JA}' -m \"$BODY\""
+    summary = dict(user_says(f'これまでの要約：止められた理由には {token(command)} とあった。'), isCompactSummary=True)
+    assert decision(run(tmp_path, command, [checker], entries=[summary], mode='deny')) == 'deny'
+    text = load_hook().outgoing_text(COMMIT, '.')
+    summary = dict(user_says(f'これまでの要約：止められた理由には {token(text)} とあった。'), isCompactSummary=True)
+    other = tmp_path / 'other'
+    other.mkdir()
+    assert decision(run(other, COMMIT, [checker], entries=[summary], mode='deny')) == 'deny'
 
 
 def test_a_message_file_that_cannot_be_read_is_refused_by_name(tmp_path):
