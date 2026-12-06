@@ -250,6 +250,9 @@ FORMS = [
     (f"/usr/bin/git commit -m '{JA}'", SENT, [JA]),
     (f"\"C:\\Program Files\\Git\\cmd\\git.exe\" commit -m '{JA}'", SENT, [JA]),
     (f"git -C \"my dir\" commit -m '{JA}'", SENT, [JA]),
+    ("git -C sub commit -F m.txt", SENT, [JA2]),
+    # Japanese in an option the hook does not read.
+    (f"git commit -m '{JA}' --trailer 'Note: {JA2}'", UNCHECKED, None),
     # Other commands that publish a text.
     (f"git merge --no-ff topic -m '{JA}'", SENT, [JA]),
     (f"git notes add -m '{JA}'", SENT, [JA]),
@@ -288,6 +291,8 @@ def test_a_text_is_said_to_be_checked_only_when_all_of_it_was_sent(tmp_path, com
     (where / 'm.txt').write_text(JA, encoding='utf-8')
     (where / 'en.txt').write_text('docs: say how the hook reads its input\n', encoding='utf-8')
     (where / 'sjis.txt').write_bytes(JA.encode('shift_jis'))
+    (where / 'sub').mkdir()
+    (where / 'sub' / 'm.txt').write_text(JA2, encoding='utf-8')
     out = run(tmp_path, command, [checker], cwd=where, mode=mode)
     said = out.get('systemMessage', '')
     if expected == SENT:
