@@ -246,6 +246,7 @@ FORMS = [
     (f"git commit -m '{JA}' -m \"$BODY\"", UNCHECKED, None),
     (f"git commit -m '{JA}' -m \"${{BODY}}\"", UNCHECKED, None),
     (f"git commit -m '{JA}' -m \"$(date)\"", UNCHECKED, None),
+    (f"git commit -m '{JA}' $EXTRA", UNCHECKED, None),
     # git run by a path, or with a quoted folder.
     (f"/usr/bin/git commit -m '{JA}'", SENT, [JA]),
     (f"\"C:\\Program Files\\Git\\cmd\\git.exe\" commit -m '{JA}'", SENT, [JA]),
