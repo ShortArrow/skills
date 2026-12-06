@@ -103,8 +103,8 @@ def reason(out):
     return out.get('hookSpecificOutput', {}).get('permissionDecisionReason', '')
 
 
-def findings(*pairs):
-    return {'findings': [{'quote': q, 'reason': r} for q, r in pairs]}
+def findings(*pairs, kind='nonsense'):
+    return {'findings': [{'quote': q, 'reason': r, 'kind': kind} for q, r in pairs]}
 
 
 COMMIT = f'git commit -m "docs: 読み方を書く" -m "{JA}"'
@@ -313,14 +313,14 @@ def test_by_default_a_body_the_shell_builds_is_unchecked_not_refused(tmp_path):
 
 
 def test_each_check_is_recorded_without_the_text(tmp_path):
-    answer = {'findings': [{'quote': '外からの入力で届くものはない', 'reason': '何が届かないのかが分からない', 'kind': 'referent'}]}
+    answer = {'findings': [{'quote': '外からの入力で届くものはない', 'reason': '何が届かないのかが分からない', 'kind': 'ambiguous'}]}
     checker, _ = fake_checker(tmp_path, 'codex', answer)
     run(tmp_path, COMMIT, [checker])
     hook = load_hook()
     text = hook.outgoing_text(COMMIT, '.')
     [record] = log_lines(tmp_path)
     assert record['repo'] == 'someone/thing' and record['sha256_8'] == hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]
-    assert record['outcome'] == 'findings' and record['findings'] == 1 and record['kinds'] == ['referent']
+    assert record['outcome'] == 'findings' and record['findings'] == 1 and record['kinds'] == ['ambiguous']
     assert record['model'] == 'codex' and record['mode'] == 'warn' and isinstance(record['seconds'], (int, float))
     assert 'T' in record['time']
     raw = (tmp_path / 'log.jsonl').read_text(encoding='utf-8')
@@ -332,3 +332,74 @@ def test_an_unchecked_text_is_recorded_with_why(tmp_path):
     run(tmp_path, COMMIT, [checker])
     [record] = log_lines(tmp_path)
     assert record['outcome'] == 'unchecked' and record['model'] is None and record['why']
+
+
+
+# --- only text whose own prose is Japanese is sent -------------------------------
+
+def message_file(tmp_path, text):
+    where = repo(tmp_path)
+    (where / 'msg.txt').write_text(text, encoding='utf-8')
+    return where
+
+
+def test_english_prose_that_quotes_japanese_examples_is_not_sent(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    where = message_file(tmp_path, 'docs: rewrite the page in Japanese\n\n'
+                         'Two phrases carried no meaning: 「その分を段数だけ払います」 for "pays that per hop", '
+                         'and "ビルドが壊れたように見える速度です". The endings were `検査が入ります` throughout.\n')
+    out = run(tmp_path, 'git commit -F msg.txt', [checker], cwd=where)
+    assert out == {} and not ran(log)
+
+
+def test_english_prose_with_bare_japanese_fragments_is_not_sent(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    where = message_file(tmp_path, 'docs(notes): put the facts back where the metaphors were\n\n'
+                         'The rewrite that removed the figures read as lorem ipsum. 間に居座る became 間に残ります, '
+                         'which carries less than either. What went back in is what the sentences were supposed to say.\n')
+    out = run(tmp_path, 'git commit -F msg.txt', [checker], cwd=where)
+    assert out == {} and not ran(log)
+
+
+def test_japanese_only_inside_code_and_quoted_lines_does_not_count(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    where = message_file(tmp_path, 'fix: keep the sample output stable\n\n'
+                         '```\n出力の例です。日本語の行がここに並びます。\n```\n'
+                         '> 引用の行も日本語ですが地の文ではありません。\n'
+                         'The sample above is printed as is.\n')
+    out = run(tmp_path, 'git commit -F msg.txt', [checker], cwd=where)
+    assert out == {} and not ran(log)
+
+
+def test_japanese_prose_with_english_identifiers_is_sent(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    where = message_file(tmp_path, 'feat(zip): ZipCrypto の ZIP をパスワードで展開する\n\n'
+                         '要件定義書 F-4.1。受け取ったパスワードを SharpCompress の ReaderOptions.Password に渡す。\n')
+    run(tmp_path, 'git commit -F msg.txt', [checker], cwd=where)
+    assert ran(log) == 1
+
+
+def test_the_threshold_sits_between_the_measured_groups():
+    hook = load_hook()
+    assert 0.265 < hook.PROSE_JAPANESE_MIN < 0.369
+
+
+# --- only the three kinds of finding are asked for ----------------------------------
+
+def test_the_three_kinds_are_the_only_ones_asked_for():
+    hook = load_hook()
+    schema_file = os.path.join(os.path.dirname(HOOK), 'ja-crosscheck.schema.json')
+    with open(schema_file, encoding='utf-8') as f:
+        schema = json.load(f)
+    kinds = schema['properties']['findings']['items']['properties']['kind']['enum']
+    assert kinds == ['nonsense', 'ambiguous', 'twisted'] == list(hook.KINDS)
+    with open(hook.PROMPT_FILE, encoding='utf-8') as f:
+        prompt = f.read()
+    for kind in kinds:
+        assert kind in prompt
+
+
+def test_a_finding_of_another_kind_is_dropped(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '言い換えたほうがよい'), kind='style'))
+    out = run(tmp_path, COMMIT, [checker])
+    assert decision(out) != 'deny' and '指摘はありません' in out.get('systemMessage', '')
