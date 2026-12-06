@@ -403,3 +403,32 @@ def test_a_finding_of_another_kind_is_dropped(tmp_path):
     checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '言い換えたほうがよい'), kind='style'))
     out = run(tmp_path, COMMIT, [checker])
     assert decision(out) != 'deny' and '指摘はありません' in out.get('systemMessage', '')
+
+# --- a text left unsent for its prose is still recorded -----------------------------
+
+def test_a_text_left_unsent_for_its_prose_is_recorded_with_why_and_share(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    where = message_file(tmp_path, 'docs: rewrite the page in Japanese\n\n'
+                         'Two phrases carried no meaning: 「その分を段数だけ払います」 for "pays that per hop", '
+                         'and "ビルドが壊れたように見える速度です". The endings were `検査が入ります` throughout.\n')
+    run(tmp_path, 'git commit -F msg.txt', [checker], cwd=where)
+    assert not ran(log)
+    [record] = log_lines(tmp_path)
+    assert record['outcome'] == 'not_sent' and record['why'] == 'prose_not_japanese'
+    assert 0 <= record['prose_japanese'] < load_hook().PROSE_JAPANESE_MIN
+    assert record['model'] is None and record['findings'] == 0 and record['sha256_8']
+    raw = (tmp_path / 'log.jsonl').read_text(encoding='utf-8')
+    assert '払います' not in raw and 'pays' not in raw
+
+
+def test_a_sent_text_is_recorded_with_its_prose_share(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings())
+    run(tmp_path, COMMIT, [checker])
+    [record] = log_lines(tmp_path)
+    assert record['prose_japanese'] >= load_hook().PROSE_JAPANESE_MIN
+
+
+def test_text_with_almost_no_japanese_is_not_recorded(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings())
+    run(tmp_path, 'git commit -m "fix: tidy the readme"', [checker])
+    assert not (tmp_path / 'log.jsonl').exists()
