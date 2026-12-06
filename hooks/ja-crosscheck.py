@@ -71,6 +71,8 @@ MAX_ANSWER = 65536
 TIMEOUT = 45
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
+# A command that writes a file or changes folder before it posts: a message file read now may not be the one it sends.
+MOVES = re.compile(r'>|\btee\b|(?:^|[\s;&|("\'])(?:cd|pushd)\s|\bgit(?:\.exe)?\b[^;&|\n]*\s-C\b')
 KINDS = ('nonsense', 'twisted')
 OUTGOING = re.compile(r'(?:^|[\s;&|("\'])git(?:\.exe)?(?:\s+-[Cc]\s+[^-\s]\S*|\s+-(?![Cc]\s)\S+)*\s+commit\b'
                       r'|\bgh(?:\.exe)?\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh(?:\.exe)?\s+api\b')
@@ -80,8 +82,10 @@ class ShellBuilt(Exception):
     """The command builds its text in the shell, so the text cannot be read here."""
 
 
-def _values(args, names, cwd):
-    """Values of the options in names (`-x v`, `-xv`, `--x v`, `--x=v`); file options read the file."""
+def _values(args, names, cwd, moves=False):
+    """Values of the options in names (`-x v`, `-xv`, `--x v`, `--x=v`); file options read the file.
+
+    Raises ShellBuilt for a file option when moves: the command writes files or changes folder first."""
     out = []
     i = 0
     while i < len(args):
@@ -97,7 +101,7 @@ def _values(args, names, cwd):
                 value = arg[len(name):]
             if value is not None:
                 if is_file:
-                    if value == '-':
+                    if value == '-' or moves:
                         raise ShellBuilt()
                     with open(os.path.join(cwd, value), encoding='utf-8') as f:
                         value = f.read()
@@ -158,14 +162,15 @@ def _outgoing_text(command, cwd):
     except ValueError:
         raise ShellBuilt()
     texts = []
+    moves = bool(MOVES.search(command))
     for seg in _segments(tokens):
         args = _git_commit_args(seg)
         if args is not None:
-            texts += _values(args, [('-m', False), ('--message', False), ('-F', True), ('--file', True)], cwd)
+            texts += _values(args, [('-m', False), ('--message', False), ('-F', True), ('--file', True)], cwd, moves)
             continue
         if len(seg) >= 3 and _is_gh(seg[0]) and seg[1] in ('pr', 'issue') and seg[2] in ('create', 'edit', 'comment', 'review'):
             texts += _values(seg[3:], [('--title', False), ('-t', False), ('--body', False), ('-b', False),
-                                       ('--body-file', True), ('-F', True)], cwd)
+                                       ('--body-file', True), ('-F', True)], cwd, moves)
             continue
         if len(seg) >= 2 and _is_gh(seg[0]) and seg[1] == 'api':
             for field in _values(seg[2:], [('-f', False), ('--raw-field', False), ('-F', False), ('--field', False)], cwd):
