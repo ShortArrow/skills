@@ -358,6 +358,8 @@ def test_the_default_checkers_are_called_read_only():
     assert '--ignore-rules' in argvs['codex'] and '--ephemeral' in argvs['codex'] and '-C REPO' in argvs['codex']
     assert '--approval-mode plan' in argvs['gemini']
     assert '-e none' in argvs['gemini']
+    assert '--output-format json' in argvs['gemini'] and ' -o ' not in argvs['gemini']
+    assert '--allowed-mcp-server-names' in argvs['gemini']
 
 
 # --- only the user lets a refused text through ------------------------------------
