@@ -82,6 +82,8 @@ NEVER = {'claude'}
 # A command that changes folder: the record then names no repository.
 CHANGES_FOLDER = re.compile(r'(?:^|[\s;&|("\'])(?:cd|pushd)\s|\s-C\s')
 KINDS = ('nonsense', 'twisted')
+# The marker that closes the text in the prompt; a text that holds it is not sent.
+TEXT_END = 'TEXT>>>'
 # A name no MCP server has: gemini allows only the servers named, so none connects.
 NO_MCP_SERVER = 'ja-crosscheck-allows-no-server'
 
@@ -521,24 +523,27 @@ CHECKER_ENV = {'APPDATA', 'COMSPEC', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPD
                'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE', 'WINDIR', 'USER', 'USERNAME', 'LOGNAME', 'SHELL',
                'LANG', 'TZ', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_FILE',
                'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE'}
-CHECKER_ENV_PREFIXES = ('LC_', 'XDG_', 'CODEX_', 'OPENAI_', 'GEMINI_', 'GOOGLE_')
+CHECKER_ENV_PREFIXES = ('LC_', 'XDG_')
+# Each vendor's own variables go to its own checker only.
+VENDOR_ENV_PREFIXES = {'codex': ('CODEX_', 'OPENAI_'), 'gemini': ('GEMINI_', 'GOOGLE_')}
 
 
-def checker_env():
-    """The hook's environment cut down to CHECKER_ENV and CHECKER_ENV_PREFIXES."""
+def checker_env(checker):
+    """The hook's environment cut down to CHECKER_ENV, CHECKER_ENV_PREFIXES and the checker's own vendor prefixes."""
+    prefixes = CHECKER_ENV_PREFIXES + VENDOR_ENV_PREFIXES.get(checker.lower(), ())
     return {name: value for name, value in os.environ.items()
-            if name.upper() in CHECKER_ENV or name.upper().startswith(CHECKER_ENV_PREFIXES)}
+            if name.upper() in CHECKER_ENV or name.upper().startswith(prefixes)}
 
 
-def start_held(argv, stdin, stdout, where):
+def start_held(argv, stdin, stdout, where, env):
     """(Popen, job) for argv, held so that stop_held can stop it and every process it starts,
     even after it has exited. job is None where the tree is reached another way."""
     if os.name != 'nt':
-        return subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where, env=checker_env(),
+        return subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where, env=env,
                                 start_new_session=True), None
     job = _windows_job()
     suspended = 0x4 if job else 0  # CREATE_SUSPENDED: no child can start before the job holds it
-    p = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where, env=checker_env(),
+    p = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=subprocess.DEVNULL, cwd=where, env=env,
                          creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | suspended)
     if job:
         import ctypes
@@ -570,7 +575,7 @@ def stop_held(p, job):
         pass
 
 
-def run_checker(argv, prompt, where, seconds):
+def run_checker(argv, prompt, where, seconds, env):
     """(exit code, stdout) of argv given prompt on stdin, or None when it runs past seconds.
 
     Input and output go through files, so a child that keeps them open cannot hold the
@@ -580,7 +585,7 @@ def run_checker(argv, prompt, where, seconds):
     with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as out:
         given.write(prompt.encode('utf-8'))
         given.seek(0)
-        p, job = start_held(argv, given, out, where)
+        p, job = start_held(argv, given, out, where, env)
         try:
             code = p.wait(timeout=max(seconds, 0))
         except subprocess.TimeoutExpired:
@@ -597,6 +602,8 @@ def ask(checkers, text, timeout):
     timeout is the limit for all checkers together, in seconds. Each checker runs in a new
     empty folder, so it finds no AGENTS.md, GEMINI.md, settings or file tree of a repository."""
     where = tempfile.mkdtemp(prefix='ja-crosscheck-')
+    for stop in ('.git', '.env'):
+        open(os.path.join(where, stop), 'w').close()
     try:
         return _ask(checkers, text, timeout, where)
     finally:
@@ -606,10 +613,10 @@ def ask(checkers, text, timeout):
 def _ask(checkers, text, timeout, where):
     writer = os.environ.get('JA_CROSSCHECK_WRITER', 'claude').lower()
     with open(PROMPT_FILE, encoding='utf-8') as f:
-        prompt = f.read() + text + '\nTEXT>>>\n'
+        prompt = f.read() + text + '\n' + TEXT_END + '\n'
     skipped = []
     deadline = time.monotonic() + timeout
-    out_file = os.path.join(tempfile.gettempdir(), f'ja-crosscheck-{os.getpid()}.json')
+    out_file = os.path.join(where, 'answer.json')
     listed = checkers or default_checkers(SCHEMA_FILE, out_file, where)
     for name, argv in listed:
         if name.lower() in NEVER or name.lower() == writer:
@@ -622,7 +629,7 @@ def _ask(checkers, text, timeout, where):
         if os.path.exists(out_file):
             os.remove(out_file)
         try:
-            ran = run_checker(argv, prompt, where, left)
+            ran = run_checker(argv, prompt, where, left, checker_env(name))
         except FileNotFoundError:
             skipped.append(f'{name}: 見つからない')
             continue
@@ -749,6 +756,9 @@ def verdict(payload):
     if len(text) > MAX_TEXT:
         record(mode, repo, text, 'unchecked', why='too_long')
         return unchecked(f'{MAX_TEXT} 文字を超えるので送っていません')
+    if TEXT_END in text:
+        record(mode, repo, text, 'unchecked', why='marker_in_text')
+        return unchecked(f'文の中にプロンプトの印 {TEXT_END} があるので送っていません')
     checkers = json.loads(os.environ['JA_CROSSCHECK_CHECKERS']) if os.environ.get('JA_CROSSCHECK_CHECKERS') else None
     timeout = float(os.environ.get('JA_CROSSCHECK_TIMEOUT', TIMEOUT))
     started = time.monotonic()
@@ -778,7 +788,16 @@ def main():
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8'))
     except ValueError:
         return
-    out = verdict(payload)
+    try:
+        out = verdict(payload)
+    except Exception as e:
+        if hook_mode() == 'off':
+            return
+        try:
+            record(hook_mode(), None, None, 'unchecked', why=f'error: {type(e).__name__}')
+        except Exception:
+            pass
+        out = unchecked(f'フックの中で {type(e).__name__} が起きたので、確かめていません')
     if out:
         sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode('utf-8'))
 
