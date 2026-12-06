@@ -17,6 +17,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 HOOK = os.path.join(os.path.dirname(__file__), '..', 'hooks', 'ja-crosscheck.py')
 
 JA = '設定は起動のときに一度だけ読みます。外からの入力で届くものはない。'
@@ -175,6 +177,26 @@ def test_a_command_that_posts_nothing_is_not_refused_for_its_quotes(tmp_path):
     checker, log = fake_checker(tmp_path, 'codex', findings())
     out = run(tmp_path, "git log --grep=commit && echo it's", [checker], mode='deny')
     assert out == {} and not ran(log)
+
+
+HIDDEN = [
+    f"cd x; git commit -m '{JA}'",
+    f"git status\ngit commit -m '{JA}'",
+    f"VAR=x git commit -m '{JA}'",
+    f'bash -c "git commit -m \'{JA}\'"',
+    f"git commit -sm '{JA}'",
+    f"gh.exe pr comment 3 --body '{JA}'",
+    f"M='{JA}'; git commit -m \"$M\"",
+]
+
+
+@pytest.mark.parametrize('command', HIDDEN)
+@pytest.mark.parametrize('mode', ['warn', 'deny'])
+def test_japanese_the_hook_can_see_but_not_take_out_is_never_passed_silently(tmp_path, command, mode):
+    checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, command, [checker], mode=mode)
+    assert out.get('systemMessage') and log_lines(tmp_path)
+    assert decision(out) == ('deny' if mode == 'deny' else None)
 
 
 def test_a_japanese_heredoc_is_still_unchecked(tmp_path):
