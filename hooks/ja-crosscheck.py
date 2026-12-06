@@ -75,6 +75,8 @@ NEVER = {'claude'}
 CHANGES_FOLDER = re.compile(r'(?:^|[\s;&|("\'])(?:cd|pushd)\s|\bgit(?:\.exe)?\b[^;&|\n]*\s-C\b')
 MOVES = re.compile(r'>|\btee\b|' + CHANGES_FOLDER.pattern)
 KINDS = ('nonsense', 'twisted')
+# A name no MCP server has: gemini allows only the servers named, so none connects.
+NO_MCP_SERVER = 'ja-crosscheck-allows-no-server'
 OUTGOING = re.compile(r'(?:^|[\s;&|("\'])git(?:\.exe)?(?:\s+-[Cc]\s+[^-\s]\S*|\s+-(?![Cc]\s)\S+)*\s+commit\b'
                       r'|\bgh(?:\.exe)?\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh(?:\.exe)?\s+api\b')
 
@@ -196,7 +198,8 @@ def default_checkers(schema_file, out_file, folder):
                    '--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps',
                    '--disable', 'browser_use', '--disable', 'in_app_browser', '--disable', 'memories',
                    '-C', folder, '--output-schema', schema_file, '-o', out_file, '-']),
-        ('gemini', [gemini, '-p', '', '--skip-trust', '--approval-mode', 'plan', '-e', 'none', '-o', 'json']),
+        ('gemini', [gemini, '-p', '', '--skip-trust', '--approval-mode', 'plan', '-e', 'none',
+                    '--allowed-mcp-server-names', NO_MCP_SERVER, '--output-format', 'json']),
     ]
 
 
