@@ -1151,7 +1151,17 @@ def ask(checkers, text, timeout):
     try:
         return _ask(checkers, text, timeout, where)
     finally:
-        shutil.rmtree(where, ignore_errors=True)
+        _remove(where)
+
+
+def _remove(folder, seconds=5):
+    """Remove folder, trying again while processes stopped a moment ago still hold it open."""
+    deadline = time.monotonic() + seconds
+    while True:
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder) or time.monotonic() > deadline:
+            return
+        time.sleep(0.05)
 
 
 def _ask(checkers, text, timeout, where):
