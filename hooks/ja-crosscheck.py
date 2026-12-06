@@ -417,10 +417,19 @@ def deny(why):
                                    'permissionDecisionReason': why}}
 
 
+def hook_mode():
+    """warn, deny, off, or unknown: JA_CROSSCHECK_MODE in any case and without spaces; warn when unset."""
+    raw = os.environ.get('JA_CROSSCHECK_MODE')
+    if raw is None:
+        return 'warn'
+    mode = raw.strip().lower()
+    return mode if mode in ('warn', 'deny', 'off') else 'unknown'
+
+
 def verdict(payload):
-    if os.environ.get('JA_CROSSCHECK_MODE') == 'off':
+    mode = hook_mode()
+    if mode == 'off':
         return None
-    mode = 'deny' if os.environ.get('JA_CROSSCHECK_MODE') == 'deny' else 'warn'
     command = (payload.get('tool_input') or {}).get('command') or ''
     cwd = payload.get('cwd') or os.getcwd()
     try:
@@ -443,6 +452,9 @@ def verdict(payload):
     if mode == 'deny' and any(token in typed for typed in user_typed(payload.get('transcript_path'))):
         record(mode, repo, text, 'skipped_by_user')
         return {'systemMessage': f'利用者の指示（{token}）で、別のモデルの確認を飛ばしました。'}
+    if mode == 'unknown':
+        record(mode, repo, text, 'unchecked', why='unknown_mode')
+        return unchecked('JA_CROSSCHECK_MODE の値が warn・deny・off のどれでもないので送っていません')
     if len(text) > MAX_TEXT:
         record(mode, repo, text, 'unchecked', why='too_long')
         return unchecked(f'{MAX_TEXT} 文字を超えるので送っていません')
