@@ -316,10 +316,14 @@ def ask(checkers, text, timeout, where):
         if name.lower() in NEVER or name.lower() == writer:
             skipped.append(f'{name}: 書いたモデルと同じか、使わないモデル')
             continue
+        left = deadline - time.monotonic()
+        if left <= 0:
+            skipped.append(f'{name}: {timeout:g} 秒を使い切ったので呼んでいない')
+            continue
         if os.path.exists(out_file):
             os.remove(out_file)
         try:
-            ran = run_checker(argv, prompt, where, deadline - time.monotonic())
+            ran = run_checker(argv, prompt, where, left)
         except FileNotFoundError:
             skipped.append(f'{name}: 見つからない')
             continue

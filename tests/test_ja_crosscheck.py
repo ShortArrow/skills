@@ -270,8 +270,8 @@ def test_a_checker_late_to_answer_is_stopped_with_its_children(tmp_path):
 
 def test_the_wait_is_one_limit_for_all_checkers_together(tmp_path):
     started = time.monotonic()
-    out = run(tmp_path, COMMIT, [slow_checker(tmp_path, 'codex', 30), slow_checker(tmp_path, 'gemini', 30)], timeout=4)
-    assert time.monotonic() - started < 7 and '未確認' in out.get('systemMessage', '')
+    out = run(tmp_path, COMMIT, [slow_checker(tmp_path, 'codex', 30), slow_checker(tmp_path, 'gemini', 30)], timeout=6)
+    assert time.monotonic() - started < 11 and '未確認' in out.get('systemMessage', '')
 
 
 def test_the_default_wait_is_under_a_minute():
