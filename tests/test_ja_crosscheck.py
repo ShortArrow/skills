@@ -291,6 +291,7 @@ def test_the_default_checkers_are_called_read_only():
     assert '--sandbox read-only' in argvs['codex'] and '--ignore-user-config' in argvs['codex']
     assert '--ignore-rules' in argvs['codex'] and '--ephemeral' in argvs['codex'] and '-C REPO' in argvs['codex']
     assert '--approval-mode plan' in argvs['gemini']
+    assert '-e none' in argvs['gemini']
 
 
 # --- only the user lets a refused text through ------------------------------------
