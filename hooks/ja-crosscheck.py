@@ -282,23 +282,23 @@ def stop_tree(p):
 
 
 def run_checker(argv, prompt, where, seconds):
-    """(exit code, stdout, stderr) of argv given prompt on stdin, or None when it runs past seconds.
+    """(exit code, stdout) of argv given prompt on stdin, or None when it runs past seconds.
 
     Input and output go through files, so a child that keeps them open cannot hold the
-    hook; past the limit the whole process tree is stopped. Output is read up to MAX_ANSWER bytes."""
+    hook; past the limit the whole process tree is stopped. Output is read up to MAX_ANSWER bytes,
+    and stderr is dropped unread, since it may carry anything the checker printed."""
     group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
-    with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+    with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as out:
         given.write(prompt.encode('utf-8'))
         given.seek(0)
-        p = subprocess.Popen(argv, stdin=given, stdout=out, stderr=err, cwd=where, **group)
+        p = subprocess.Popen(argv, stdin=given, stdout=out, stderr=subprocess.DEVNULL, cwd=where, **group)
         try:
             code = p.wait(timeout=max(seconds, 0))
         except subprocess.TimeoutExpired:
             stop_tree(p)
             return None
         out.seek(0)
-        err.seek(0)
-        return code, out.read(MAX_ANSWER).decode('utf-8', 'replace'), err.read(MAX_ANSWER).decode('utf-8', 'replace')
+        return code, out.read(MAX_ANSWER).decode('utf-8', 'replace')
 
 
 def ask(checkers, text, timeout, where):
@@ -330,10 +330,9 @@ def ask(checkers, text, timeout, where):
         if ran is None:
             skipped.append(f'{name}: {timeout:g} 秒のうちに答えがない')
             continue
-        code, stdout, stderr = ran
+        code, stdout = ran
         if code != 0:
-            tail = (stderr or stdout).strip().splitlines()[-1:] or ['']
-            skipped.append(f'{name}: 終了コード {code} {tail[0][:80]}')
+            skipped.append(f'{name}: 終了コード {code}')
             continue
         raw = stdout
         if os.path.exists(out_file):
