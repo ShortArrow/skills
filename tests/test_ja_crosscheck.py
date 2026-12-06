@@ -412,6 +412,27 @@ def test_what_a_failing_checker_prints_reaches_neither_the_record_nor_the_agent(
     assert '未確認' in out.get('systemMessage', '') and '3' in log_lines(tmp_path)[0]['why']
 
 
+def test_a_text_over_the_limit_is_not_sent_and_goes_out_unchecked_in_either_mode(tmp_path):
+    hook = load_hook()
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    for mode in (None, 'deny'):
+        where = tmp_path / (mode or 'warn')
+        where.mkdir()
+        text = (JA * 1000)[:hook.MAX_TEXT + 1]
+        out = run(where, 'git commit -F msg.txt', [checker], cwd=message_file(where, text), mode=mode)
+        assert decision(out) != 'deny' and '未確認' in out.get('systemMessage', '')
+        [record] = log_lines(where)
+        assert record['outcome'] == 'unchecked' and record['why'] == 'too_long'
+    assert not ran(log)
+
+
+def test_a_text_at_the_limit_is_sent(tmp_path):
+    hook = load_hook()
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    run(tmp_path, 'git commit -F msg.txt', [checker], cwd=message_file(tmp_path, (JA * 1000)[:hook.MAX_TEXT]))
+    assert ran(log) == 1
+
+
 def test_an_unchecked_text_is_recorded_with_why(tmp_path):
     checker, _ = fake_checker(tmp_path, 'codex', None, exit_code=1)
     run(tmp_path, COMMIT, [checker])
