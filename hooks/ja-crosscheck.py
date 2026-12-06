@@ -19,6 +19,8 @@ the user's configuration and rules, so nothing carries over from one call to the
   - a body the shell builds ($(...), a heredoc, backquotes), or a message file that
     cannot be read: the text cannot be read here, so in warn mode it is unchecked,
     and in deny mode the command is refused until the text comes in a file (-F).
+    A body the shell builds passes silently when the command itself shows no Japanese,
+    so Japanese kept in a file and pulled in with $(cat ...) is not seen.
 
 Every check is appended to a JSON Lines record without the text: the time, the
 repository, the first 8 hex digits of the text's sha256, the outcome, the number and
@@ -63,6 +65,8 @@ MAX_TEXT = 8000
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
 KINDS = ('nonsense', 'twisted')
+OUTGOING = re.compile(r'(?:^|[\s;&|(])git(?:\.exe)?(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b'
+                      r'|\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh\s+api\b')
 
 
 class ShellBuilt(Exception):
@@ -119,11 +123,20 @@ def _git_commit_args(seg):
 
 
 def outgoing_text(command, cwd):
-    """The text the command would publish, or None when it publishes none.
+    """The text the command would publish, or None when it publishes none or no Japanese can be seen in it.
 
-    Raises ShellBuilt when the command publishes text that the shell builds."""
-    if not re.search(r'\bgit\b.*\bcommit\b|\bgh\s+(pr|issue|api)\b', command, re.S):
+    Raises ShellBuilt when the shell builds the text and the command shows Japanese."""
+    if not OUTGOING.search(command):
         return None
+    try:
+        return _outgoing_text(command, cwd)
+    except ShellBuilt:
+        if len(JAPANESE.findall(command)) < MIN_JAPANESE:
+            return None
+        raise
+
+
+def _outgoing_text(command, cwd):
     try:
         tokens = shlex.split(command)
     except ValueError:
