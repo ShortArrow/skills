@@ -1,0 +1,334 @@
+"""Tests for hooks/ja-crosscheck.py, written before the hook exists.
+
+    python -m pytest tests/test_ja_crosscheck.py
+
+The hook runs before a commit or a GitHub post leaves the machine. When the text is
+Japanese, it asks a model other than the writer's to point out sentences whose meaning
+a reader cannot pin down. Each test fixes one of its rules: the writer's model never
+passes its own text, a text nobody checked is said to be unchecked, one call carries
+one text of one repository and nothing else, and only the user can let a refused
+text through.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+HOOK = os.path.join(os.path.dirname(__file__), '..', 'hooks', 'ja-crosscheck.py')
+
+JA = '設定は起動のときに一度だけ読みます。外からの入力で届くものはない。'
+
+
+def load_hook():
+    spec = importlib.util.spec_from_file_location('ja_crosscheck', HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def fake_checker(tmp_path, name, answer=None, exit_code=0):
+    """A stand-in CLI that logs that it ran and prints answer as its final message."""
+    log = tmp_path / f'{name}.log'
+    script = tmp_path / f'{name}_fake.py'
+    script.write_text(
+        'import sys, os, pathlib, json\n'
+        f'pathlib.Path({str(log)!r}).open("a", encoding="utf-8").write("ran\\n")\n'
+        'prompt = sys.stdin.buffer.read().decode("utf-8")\n'
+        f'pathlib.Path({str(tmp_path / (name + ".calls.jsonl"))!r}).open("a", encoding="utf-8")'
+        '.write(json.dumps({"prompt": prompt, "cwd": os.getcwd()}) + "\\n")\n'
+        f'sys.stdout.write({json.dumps(answer) if answer is not None else "None"!r} or "")\n'
+        f'sys.exit({exit_code})\n', encoding='utf-8')
+    return [name, [sys.executable, str(script)]], log
+
+
+def calls(tmp_path, name):
+    path = tmp_path / f'{name}.calls.jsonl'
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.exists() else []
+
+
+def ran(log):
+    return log.exists() and log.read_text(encoding='utf-8').count('ran')
+
+
+def repo(tmp_path, url='https://github.com/someone/thing.git', name='repo'):
+    path = tmp_path / name
+    path.mkdir()
+    subprocess.run(['git', 'init', '-q', str(path)], check=True)
+    subprocess.run(['git', '-C', str(path), 'remote', 'add', 'origin', url], check=True)
+    return path
+
+
+def transcript(tmp_path, *entries):
+    path = tmp_path / 'transcript.jsonl'
+    path.write_text(''.join(json.dumps(e, ensure_ascii=False) + '\n' for e in entries), encoding='utf-8')
+    return path
+
+
+def user_says(text):
+    return {'type': 'user', 'message': {'role': 'user', 'content': text}}
+
+
+def assistant_says(text):
+    return {'type': 'assistant', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}}
+
+
+def run(tmp_path, command, checkers, entries=(), cwd=None, writer=None, mode=None):
+    cwd = cwd or repo(tmp_path)
+    env = dict(os.environ,
+               JA_CROSSCHECK_CHECKERS=json.dumps(checkers),
+               JA_CROSSCHECK_LOG=str(tmp_path / 'log.jsonl'),
+               PYTHONIOENCODING='utf-8')
+    for name in ('JA_CROSSCHECK_WRITER', 'JA_CROSSCHECK_MODE'):
+        env.pop(name, None)
+    if mode:
+        env['JA_CROSSCHECK_MODE'] = mode
+    if writer:
+        env['JA_CROSSCHECK_WRITER'] = writer
+    payload = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'cwd': str(cwd),
+               'transcript_path': str(transcript(tmp_path, *entries)),
+               'tool_input': {'command': command}}
+    p = subprocess.run([sys.executable, HOOK], input=json.dumps(payload, ensure_ascii=False),
+                       capture_output=True, text=True, encoding='utf-8', env=env, timeout=60)
+    assert p.returncode == 0, p.stderr
+    return json.loads(p.stdout) if p.stdout.strip() else {}
+
+
+def decision(out):
+    return out.get('hookSpecificOutput', {}).get('permissionDecision')
+
+
+def reason(out):
+    return out.get('hookSpecificOutput', {}).get('permissionDecisionReason', '')
+
+
+def findings(*pairs):
+    return {'findings': [{'quote': q, 'reason': r} for q, r in pairs]}
+
+
+COMMIT = f'git commit -m "docs: 読み方を書く" -m "{JA}"'
+
+
+# --- which commands carry text out, and which text ----------------------------
+
+def test_a_command_that_posts_nothing_is_left_alone(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, 'git status', [checker])
+    assert out == {} and not ran(log)
+
+
+def test_english_text_is_not_sent(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, 'git commit -m "docs: say how the hook reads its input"', [checker])
+    assert out == {} and not ran(log)
+
+
+def test_the_texts_of_commit_and_github_posts_are_read():
+    hook = load_hook()
+    assert JA in hook.outgoing_text(f'git commit -m "a" -m "{JA}"', '.')
+    assert JA in hook.outgoing_text(f'gh pr create --title t --body "{JA}"', '.')
+    assert JA in hook.outgoing_text(f'gh issue comment 3 -b "{JA}"', '.')
+    assert hook.outgoing_text('gh pr list', '.') is None
+
+
+def test_a_message_file_is_read(tmp_path):
+    hook = load_hook()
+    (tmp_path / 'msg.txt').write_text(JA, encoding='utf-8')
+    assert JA in hook.outgoing_text('git commit -F msg.txt', str(tmp_path))
+
+
+def test_a_body_the_shell_builds_is_refused_with_the_way_out(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, 'git commit -m "$(cat msg.txt)"', [checker], mode='deny')
+    assert decision(out) == 'deny' and '-F' in reason(out) and not ran(log)
+
+
+# --- one call carries one text of one repository, and nothing else ---------------
+
+def test_the_prompt_is_the_fixed_instructions_and_the_text_only(tmp_path):
+    hook = load_hook()
+    checker, _ = fake_checker(tmp_path, 'codex', findings())
+    run(tmp_path, COMMIT, [checker])
+    text = hook.outgoing_text(COMMIT, '.')
+    [call] = calls(tmp_path, 'codex')
+    with open(hook.PROMPT_FILE, encoding='utf-8') as f:
+        fixed = f.read()
+    assert call['prompt'] == fixed + text + '\nTEXT>>>\n'
+
+
+def test_the_checker_works_in_the_repository_and_the_prompt_does_not_name_it(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings())
+    where = repo(tmp_path, name='where-it-runs')
+    run(tmp_path, COMMIT, [checker], cwd=where)
+    [call] = calls(tmp_path, 'codex')
+    assert os.path.realpath(call['cwd']).lower() == os.path.realpath(where).lower()
+    assert 'where-it-runs' not in call['prompt'] and 'someone/thing' not in call['prompt']
+
+
+def test_a_call_for_one_repository_carries_nothing_of_another(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings())
+    first = repo(tmp_path, 'https://github.com/someone/first.git', name='first')
+    second = repo(tmp_path, 'https://github.com/someone/second.git', name='second')
+    run(tmp_path, 'git commit -m "最初のリポジトリだけの文です。"', [checker], cwd=first)
+    run(tmp_path, 'git commit -m "二つ目のリポジトリの文です。"', [checker], cwd=second)
+    one, two = calls(tmp_path, 'codex')
+    assert '最初のリポジトリ' not in two['prompt'] and 'first' not in two['prompt']
+    assert os.path.realpath(two['cwd']).lower() == os.path.realpath(second).lower()
+
+
+# --- who checks ------------------------------------------------------------------
+
+def test_a_finding_refuses_the_command_and_names_the_checker(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '何が届かないのかが分からない')))
+    out = run(tmp_path, COMMIT, [checker], mode='deny')
+    assert decision(out) == 'deny'
+    assert '外からの入力で届くものはない' in reason(out) and 'codex' in reason(out)
+
+
+def test_no_finding_lets_the_command_run_and_says_who_checked(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, COMMIT, [checker])
+    assert decision(out) != 'deny' and 'codex' in out.get('systemMessage', '')
+
+
+def test_claude_is_never_asked(tmp_path):
+    claude, claude_log = fake_checker(tmp_path, 'claude', findings())
+    out = run(tmp_path, COMMIT, [claude])
+    assert not ran(claude_log) and '未確認' in out.get('systemMessage', '')
+
+
+def test_the_writers_own_model_is_never_asked(tmp_path):
+    codex, codex_log = fake_checker(tmp_path, 'codex', findings())
+    gemini, gemini_log = fake_checker(tmp_path, 'gemini', findings())
+    run(tmp_path, COMMIT, [codex, gemini], writer='codex')
+    assert not ran(codex_log) and ran(gemini_log) == 1
+
+
+def test_a_failing_checker_hands_over_to_the_next(tmp_path):
+    codex, codex_log = fake_checker(tmp_path, 'codex', None, exit_code=1)
+    gemini, gemini_log = fake_checker(tmp_path, 'gemini', findings())
+    out = run(tmp_path, COMMIT, [codex, gemini])
+    assert ran(codex_log) == 1 and ran(gemini_log) == 1
+    assert 'gemini' in out.get('systemMessage', '')
+
+
+def test_when_no_checker_answers_the_text_is_unchecked_not_passed(tmp_path):
+    codex, _ = fake_checker(tmp_path, 'codex', None, exit_code=1)
+    gemini, _ = fake_checker(tmp_path, 'gemini', 'not json at all')
+    missing = ['agy', [str(tmp_path / 'no-such-cli')]]
+    out = run(tmp_path, COMMIT, [codex, gemini, missing])
+    message = out.get('systemMessage', '')
+    assert decision(out) != 'deny' and '未確認' in message
+    assert '確認済み' not in message
+
+
+def test_a_quote_that_is_not_in_the_text_does_not_count(tmp_path):
+    codex, _ = fake_checker(tmp_path, 'codex', findings(('本文にない言い回し', '分からない')))
+    out = run(tmp_path, COMMIT, [codex])
+    assert decision(out) != 'deny' and '未確認' in out.get('systemMessage', '')
+
+
+def test_the_default_checkers_are_called_read_only():
+    hook = load_hook()
+    argvs = {name: ' '.join(argv) for name, argv in hook.default_checkers('SCHEMA', 'OUT', 'REPO')}
+    assert list(argvs) == ['codex', 'gemini']
+    assert '--sandbox read-only' in argvs['codex'] and '--ignore-user-config' in argvs['codex']
+    assert '--ignore-rules' in argvs['codex'] and '--ephemeral' in argvs['codex'] and '-C REPO' in argvs['codex']
+    assert '--approval-mode plan' in argvs['gemini']
+
+
+# --- only the user lets a refused text through ------------------------------------
+
+def token(text):
+    return 'xcheck-skip:' + hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]
+
+
+def test_the_users_own_message_with_the_texts_token_lets_it_through(tmp_path):
+    hook = load_hook()
+    text = hook.outgoing_text(COMMIT, '.')
+    codex, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT, [codex], entries=[user_says(f'このまま出してよい。{token(text)}')], mode='deny')
+    assert decision(out) != 'deny' and not ran(log)
+
+
+def test_a_token_written_by_the_agent_does_not_count(tmp_path):
+    hook = load_hook()
+    text = hook.outgoing_text(COMMIT, '.')
+    codex, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT + f' # {token(text)}', [codex],
+              entries=[user_says('コミットして'), assistant_says(token(text))], mode='deny')
+    assert decision(out) == 'deny' and ran(log) == 1
+
+
+def test_a_token_for_another_text_does_not_count(tmp_path):
+    codex, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT, [codex], entries=[user_says(token('別の文'))], mode='deny')
+    assert decision(out) == 'deny'
+
+
+def test_a_token_echoed_by_a_command_does_not_count(tmp_path):
+    hook = load_hook()
+    text = hook.outgoing_text(COMMIT, '.')
+    codex, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    echoed = {'type': 'user', 'message': {'role': 'user', 'content': [
+        {'type': 'tool_result', 'tool_use_id': 'x', 'content': token(text)}]}}
+    meta = dict(user_says(token(text)), isMeta=True)
+    out = run(tmp_path, COMMIT, [codex], entries=[echoed, meta], mode='deny')
+    assert decision(out) == 'deny'
+
+
+def test_a_message_file_that_cannot_be_read_is_refused_by_name(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, 'git commit -F no-such-file.txt', [checker], mode='deny')
+    assert decision(out) == 'deny' and 'no-such-file.txt' in reason(out) and not ran(log)
+
+
+
+# --- warn mode, the default: the command runs, the findings and a record stay ----
+
+def log_lines(tmp_path):
+    path = tmp_path / 'log.jsonl'
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.exists() else []
+
+
+def test_by_default_a_finding_warns_and_lets_the_command_run(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '何が届かないのかが分からない')))
+    out = run(tmp_path, COMMIT, [checker])
+    assert decision(out) != 'deny' and ran(log) == 1
+    for said in (out.get('systemMessage', ''), out['hookSpecificOutput'].get('additionalContext', '')):
+        assert '外からの入力で届くものはない' in said and '何が届かないのかが分からない' in said and 'codex' in said
+
+
+def test_an_unknown_mode_warns(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT, [checker], mode='block-everything')
+    assert decision(out) != 'deny' and '分からない' in out.get('systemMessage', '')
+
+
+def test_by_default_a_body_the_shell_builds_is_unchecked_not_refused(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings())
+    out = run(tmp_path, 'git commit -m "$(cat msg.txt)"', [checker])
+    assert decision(out) != 'deny' and '未確認' in out.get('systemMessage', '') and not ran(log)
+
+
+def test_each_check_is_recorded_without_the_text(tmp_path):
+    answer = {'findings': [{'quote': '外からの入力で届くものはない', 'reason': '何が届かないのかが分からない', 'kind': 'referent'}]}
+    checker, _ = fake_checker(tmp_path, 'codex', answer)
+    run(tmp_path, COMMIT, [checker])
+    hook = load_hook()
+    text = hook.outgoing_text(COMMIT, '.')
+    [record] = log_lines(tmp_path)
+    assert record['repo'] == 'someone/thing' and record['sha256_8'] == hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]
+    assert record['outcome'] == 'findings' and record['findings'] == 1 and record['kinds'] == ['referent']
+    assert record['model'] == 'codex' and record['mode'] == 'warn' and isinstance(record['seconds'], (int, float))
+    assert 'T' in record['time']
+    raw = (tmp_path / 'log.jsonl').read_text(encoding='utf-8')
+    assert '外からの入力' not in raw and '読み方' not in raw and '届かない' not in raw
+
+
+def test_an_unchecked_text_is_recorded_with_why(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', None, exit_code=1)
+    run(tmp_path, COMMIT, [checker])
+    [record] = log_lines(tmp_path)
+    assert record['outcome'] == 'unchecked' and record['model'] is None and record['why']
