@@ -38,7 +38,8 @@ Environment (set by whoever starts the session, not by the agent):
   JA_CROSSCHECK_LOG        the record (default: $XDG_STATE_HOME/ja-crosscheck/log.jsonl,
                            or ~/.local/state/ja-crosscheck/log.jsonl)
   JA_CROSSCHECK_WRITER     the writer's model family (default: claude)
-  JA_CROSSCHECK_TIMEOUT    seconds per checker (default: 120)
+  JA_CROSSCHECK_TIMEOUT    seconds for all checkers together (default: 45); a checker
+                           still running then is stopped with every process it started
   JA_CROSSCHECK_CHECKERS   JSON list of [name, argv] replacing the defaults (tests)
 """
 import hashlib
@@ -62,6 +63,9 @@ MIN_JAPANESE = 5
 PROSE_JAPANESE_MIN = 0.32
 LATIN = re.compile(r'[A-Za-z]')
 MAX_TEXT = 8000
+MAX_ANSWER = 65536
+# Seconds for all checkers together; codex answered in 3.7 to 15.2 seconds over 102 calls (2026-12-05).
+TIMEOUT = 45
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
 KINDS = ('nonsense', 'twisted')
@@ -261,12 +265,51 @@ def parse_answer(raw, text):
             for f in quoted if f.get('kind') in KINDS]
 
 
+def stop_tree(p):
+    """Stop p and every process it started."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(p.pid, 9)
+        except OSError:
+            pass
+    try:
+        p.kill()
+        p.wait(5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def run_checker(argv, prompt, where, seconds):
+    """(exit code, stdout, stderr) of argv given prompt on stdin, or None when it runs past seconds.
+
+    Input and output go through files, so a child that keeps them open cannot hold the
+    hook; past the limit the whole process tree is stopped. Output is read up to MAX_ANSWER bytes."""
+    group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
+    with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        given.write(prompt.encode('utf-8'))
+        given.seek(0)
+        p = subprocess.Popen(argv, stdin=given, stdout=out, stderr=err, cwd=where, **group)
+        try:
+            code = p.wait(timeout=max(seconds, 0))
+        except subprocess.TimeoutExpired:
+            stop_tree(p)
+            return None
+        out.seek(0)
+        err.seek(0)
+        return code, out.read(MAX_ANSWER).decode('utf-8', 'replace'), err.read(MAX_ANSWER).decode('utf-8', 'replace')
+
+
 def ask(checkers, text, timeout, where):
-    """(name, findings) of the first checker that answers, and the reasons the others did not."""
+    """(name, findings) of the first checker that answers, and the reasons the others did not.
+
+    timeout is the limit for all checkers together, in seconds."""
     writer = os.environ.get('JA_CROSSCHECK_WRITER', 'claude').lower()
     with open(PROMPT_FILE, encoding='utf-8') as f:
         prompt = f.read() + text + '\nTEXT>>>\n'
     skipped = []
+    deadline = time.monotonic() + timeout
     out_file = os.path.join(tempfile.gettempdir(), f'ja-crosscheck-{os.getpid()}.json')
     listed = checkers or default_checkers(SCHEMA_FILE, out_file, where)
     for name, argv in listed:
@@ -276,22 +319,22 @@ def ask(checkers, text, timeout, where):
         if os.path.exists(out_file):
             os.remove(out_file)
         try:
-            p = subprocess.run(argv, input=prompt.encode('utf-8'), capture_output=True, cwd=where, timeout=timeout)
+            ran = run_checker(argv, prompt, where, deadline - time.monotonic())
         except FileNotFoundError:
             skipped.append(f'{name}: 見つからない')
             continue
-        except subprocess.TimeoutExpired:
-            skipped.append(f'{name}: {timeout} 秒で答えがない')
+        if ran is None:
+            skipped.append(f'{name}: {timeout:g} 秒のうちに答えがない')
             continue
-        stdout = p.stdout.decode('utf-8', 'replace')
-        if p.returncode != 0:
-            tail = (p.stderr.decode('utf-8', 'replace') or stdout).strip().splitlines()[-1:] or ['']
-            skipped.append(f'{name}: 終了コード {p.returncode} {tail[0][:80]}')
+        code, stdout, stderr = ran
+        if code != 0:
+            tail = (stderr or stdout).strip().splitlines()[-1:] or ['']
+            skipped.append(f'{name}: 終了コード {code} {tail[0][:80]}')
             continue
         raw = stdout
         if os.path.exists(out_file):
-            with open(out_file, encoding='utf-8') as f:
-                raw = f.read()
+            with open(out_file, encoding='utf-8', errors='replace') as f:
+                raw = f.read(MAX_ANSWER)
             os.remove(out_file)
         findings = parse_answer(raw, text)
         if findings is None:
@@ -365,7 +408,7 @@ def verdict(payload):
         record(mode, repo, text, 'unchecked', why='too_long')
         return unchecked(f'{MAX_TEXT} 文字を超えるので送っていません')
     checkers = json.loads(os.environ['JA_CROSSCHECK_CHECKERS']) if os.environ.get('JA_CROSSCHECK_CHECKERS') else None
-    timeout = float(os.environ.get('JA_CROSSCHECK_TIMEOUT', '120'))
+    timeout = float(os.environ.get('JA_CROSSCHECK_TIMEOUT', TIMEOUT))
     started = time.monotonic()
     name, findings, skipped = ask(checkers, text, timeout, workdir(cwd))
     seconds = time.monotonic() - started
