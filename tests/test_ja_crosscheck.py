@@ -31,8 +31,8 @@ def load_hook():
     return module
 
 
-def fake_checker(tmp_path, name, answer=None, exit_code=0):
-    """A stand-in CLI that logs that it ran and prints answer as its final message."""
+def fake_checker(tmp_path, name, answer=None, exit_code=0, noise=''):
+    """A stand-in CLI that logs that it ran, prints noise on stderr and answer as its final message."""
     log = tmp_path / f'{name}.log'
     script = tmp_path / f'{name}_fake.py'
     script.write_text(
@@ -42,6 +42,7 @@ def fake_checker(tmp_path, name, answer=None, exit_code=0):
         f'pathlib.Path({str(tmp_path / (name + ".calls.jsonl"))!r}).open("a", encoding="utf-8")'
         '.write(json.dumps({"prompt": prompt, "cwd": os.getcwd(), "files": os.listdir(os.getcwd()),'
         ' "env": sorted(os.environ)}) + "\\n")\n'
+        f'sys.stderr.write({noise!r}); sys.stderr.flush()\n'
         f'sys.stdout.write({json.dumps(answer) if answer is not None else "None"!r} or "")\n'
         f'sys.exit({exit_code})\n', encoding='utf-8')
     return [name, [sys.executable, str(script)]], log
@@ -342,6 +343,35 @@ def test_the_wait_is_one_limit_for_all_checkers_together(tmp_path):
 
 def test_the_default_wait_is_under_a_minute():
     assert load_hook().TIMEOUT <= 60
+
+
+def test_claude_is_never_asked_whoever_wrote_the_text(tmp_path):
+    claude, claude_log = fake_checker(tmp_path, 'claude', findings())
+    codex, codex_log = fake_checker(tmp_path, 'codex', findings())
+    gemini, gemini_log = fake_checker(tmp_path, 'gemini', findings())
+    run(tmp_path, COMMIT, [claude, codex, gemini], writer='codex')
+    assert not ran(claude_log) and not ran(codex_log) and ran(gemini_log) == 1
+
+
+def test_a_line_break_in_a_reason_does_not_reach_the_user(tmp_path):
+    checker, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '一行目\n\n二行目')))
+    said = run(tmp_path, COMMIT, [checker]).get('systemMessage', '')
+    assert '一行目 二行目' in said and '一行目\n' not in said
+
+
+def test_in_warn_mode_the_users_token_does_not_skip_the_check(tmp_path):
+    hook = load_hook()
+    text = hook.outgoing_text(COMMIT, '.')
+    codex, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, COMMIT, [codex], entries=[user_says(token(text))])
+    assert ran(log) == 1 and '分からない' in out.get('systemMessage', '')
+
+
+def test_what_a_checker_prints_on_stderr_does_not_spoil_its_answer(tmp_path):
+    codex, _ = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')),
+                            noise='warning: something\n')
+    out = run(tmp_path, COMMIT, [codex])
+    assert '分からない' in out.get('systemMessage', '')
 
 
 def test_a_quote_that_is_not_in_the_text_does_not_count(tmp_path):
