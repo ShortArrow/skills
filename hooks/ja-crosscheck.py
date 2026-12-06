@@ -1,17 +1,27 @@
-"""PreToolUse on Bash: a model other than the writer's checks Japanese text before it leaves.
+"""PreToolUse on Bash (and PowerShell, when wired with the matcher Bash|PowerShell): a model other
+than the writer's checks Japanese text before it leaves.
+
+It is a quality aid for the texts an agent writes in its usual forms, not a boundary against a
+writer who tries to get past it: a form it cannot read is said to be unchecked, and the forms
+named below as passing silently do so.
 
 Before a command in GIT_POSTING, GIT_NOTES or GH_POSTING runs (git commit, merge, tag,
-commit-tree, notes add and notes append; gh pr and issue create, edit, comment, close and
-reopen; gh pr review and merge; gh release, repo and label create and edit; the body and
+commit-tree, notes add, append and edit; gh pr and issue create, edit, comment, close and
+reopen; gh pr review, merge and revert; gh release, repo and label create and edit; the body and
 title fields of gh api), the hook reads the texts it sends out. When they are Japanese, they
 go to the first checker that answers, in the order codex, gemini. A checker is never
 `claude` and never the writer's own model.
 
-The hook splits the line the way bash does and reads each command in it, `bash -c` and
-`eval` included, and a git or gh run by a path. A text counts as read only when every word
-of the command that sends it is explained: a subcommand the hook knows, each option in the
-command's table with its value, and each text either passed on by the shell as written or
-in a UTF-8 file named with no command before it other than git add or git status.
+The hook splits the line by bash's quoting, comment and line-continuation rules, and takes
+a word bash would expand (a variable, a substitution, a brace list) as one it cannot
+explain. It reads each command of the line, `bash -c` and `eval` included, and a git or gh
+run by a path; PowerShell commands are read by the same rules. A text counts as read only
+when every word of the command that sends it is explained: a subcommand the hook knows,
+each option in the command's table with its value, and each text either passed on by the
+shell as written or in a UTF-8 file named with no command before it other than git add or
+git status. A command that reaches git or gh without naming it or its subcommand on the
+line passes silently: a variable, function or alias holding git, a script file, a git
+alias defined earlier, or a message an editor writes.
 
 The prompt is the fixed instructions and the texts, without any path or repository name.
 Each call runs in a new temporary folder that holds an empty .git and an empty .env, and
@@ -40,8 +50,8 @@ extension and no MCP server allowed; it still reads the user's own settings and
     after another command or from a pipe, gh api --input, a gist), or a command that names
     git or gh with a posting word in a form the hook cannot follow (an alias, sudo, xargs,
     pwsh -c): in warn mode the text is unchecked; in deny mode the command is refused, and
-    goes through when the user types a message with `xcheck-skip:` and the first 8 hex
-    digits of the command's sha256. Such a command passes silently when it carries no option
+    goes through when a user entry of the transcript holds `xcheck-skip:` and the first 8
+    hex digits of the command's sha256 (see user_typed). Such a command passes silently when it carries no option
     that gives a text and shows no Japanese.
   - a text with fewer than MIN_JAPANESE Japanese characters is neither sent nor recorded.
 
@@ -51,10 +61,9 @@ sha256, the outcome, the number and kinds of findings, the model, the seconds it
 and the share of Japanese in the prose. A text whose prose is not Japanese is recorded
 as not_sent, with that share.
 
-In deny mode, a text refused for its findings goes out as it stands when the user types
-a message that contains `xcheck-skip:` and the first 8 hex digits of the text's sha256;
-tool results, injected (isMeta) entries, the summary that replaces earlier turns
-(isCompactSummary) and the command itself do not count. A changed
+In deny mode, a text refused for its findings goes out as it stands when a user entry of
+the transcript holds `xcheck-skip:` and the first 8 hex digits of the text's sha256;
+user_typed says which entries count, and the command itself does not. A changed
 text is checked again, and goes out unchecked, as above, when it is over MAX_TEXT
 characters or no checker answers in time. Warn mode ignores the token.
 
