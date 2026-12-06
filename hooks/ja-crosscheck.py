@@ -1,32 +1,42 @@
 """PreToolUse on Bash: a model other than the writer's checks Japanese text before it leaves.
 
-Before `git commit`, `gh pr|issue create|edit|comment|review` or `gh api -f body=...`
-runs, the hook reads the text the command carries. When it is Japanese, the text goes to
-the first checker that answers, in the order codex, gemini. A checker is never
+Before a command in POSTING runs (git commit, merge, tag and notes; gh pr and issue
+create, edit, comment, review, merge and close; gh release create and edit; gh api body and
+title fields), the hook reads the texts it carries out. When they are Japanese, they go
+to the first checker that answers, in the order codex, gemini. A checker is never
 `claude` and never the writer's own model.
 
-The prompt is the fixed instructions and one text, without any path or repository name.
-Each call runs in a new empty temporary folder, removed afterwards, with only the
-environment variables in CHECKER_ENV and CHECKER_ENV_PREFIXES, and every process the
-checker started is stopped once it answers or the time is up. codex is called read-only,
-ephemeral, and without the user's config.toml and rules. gemini is called in approval
-mode plan, which its documentation calls experimental, with no extension and no MCP server
-allowed; it still reads the user's own settings and ~/.gemini/GEMINI.md.
+The hook reads each simple command of the line, `bash -c` and `eval` included, and a git
+or gh run by a path. It counts a text as read only when no option of the posting command
+that it does not know holds Japanese; Japanese in other commands, in positional words
+and in paths after `--` does not count.
+
+The prompt is the fixed instructions and the texts, without any path or repository name.
+Each call runs in a new temporary folder, removed afterwards, that holds only an empty
+.git, where codex and gemini stop looking upwards for AGENTS.md and GEMINI.md, and an
+empty .env, which gemini takes before any .env above it or in the home folder. A checker
+gets only the environment variables in CHECKER_ENV and CHECKER_ENV_PREFIXES, and those of
+its own vendor in VENDOR_ENV_PREFIXES. Every process the checker started is stopped once
+it answers or the time is up. codex is called read-only, ephemeral, and without the
+user's config.toml and rules; it still reads AGENTS.md in its home folder. gemini is
+called in approval mode plan, with no extension and no MCP server allowed; it still reads
+the user's own settings and ~/.gemini/GEMINI.md.
 
   - findings: in warn mode (the default) the command runs and the findings go back to
     the agent and the user; in deny mode the command is refused with them.
   - no findings: the command runs; the user sees which model checked it.
-  - no checker answered in time, or the text is over MAX_TEXT characters: the command
-    runs in either mode, and the user and the agent are told the text is unchecked (未確認).
-    It is never reported as checked.
-  - a body the shell builds ($(...), a heredoc, backquotes, a shell variable), a message
-    file that cannot be read, or a message file read by a command that also writes files
-    or changes folder (>, tee, cd, pushd, git -C): the text cannot be read here, so in warn
-    mode it is unchecked, and in deny mode the command is refused until the text comes in
-    a file (-F) the command does not write. The same holds when the command shows Japanese
-    the hook cannot take out of it (`cd x; git commit -m ...`, `bash -c "git commit ..."`).
-    Such a command passes silently when it shows fewer than MIN_JAPANESE Japanese
-    characters, so Japanese kept in a file and pulled in with $(cat ...) is not seen.
+  - no checker answered in time, the text is over MAX_TEXT characters, it holds the
+    prompt's closing marker, or the hook itself failed: the command runs in either mode,
+    and the user and the agent are told the text is unchecked (未確認). It is never
+    reported as checked.
+  - a text the hook cannot read as it will be sent: one the shell builds ($(...), $NAME,
+    a heredoc, backquotes), a message file that cannot be read or is not UTF-8, a message
+    file named after another command that may have written it, a command whose text the
+    hook does not read (gh gist), or Japanese in an option it does not know. In warn mode
+    the text is unchecked; in deny mode the command is refused, and goes through when the
+    user types a message with `xcheck-skip:` and the first 8 hex digits of the command's
+    sha256. Such a command passes silently when neither the command nor the message file
+    shows MIN_JAPANESE Japanese characters, so Japanese pulled in with $(cat ...) is not seen.
 
 Every check is appended to a JSON Lines record without the text: the time, the
 repository (none when the command changes folder), the first 8 hex digits of the text's
