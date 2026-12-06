@@ -202,6 +202,12 @@ def test_japanese_the_hook_can_see_but_not_take_out_is_never_passed_silently(tmp
     assert decision(out) == ('deny' if mode == 'deny' else None)
 
 
+def test_the_body_of_gh_exe_is_sent_like_that_of_gh(tmp_path):
+    checker, log = fake_checker(tmp_path, 'codex', findings(('外からの入力で届くものはない', '分からない')))
+    out = run(tmp_path, f"gh.exe pr comment 3 --body '{JA}'", [checker])
+    assert ran(log) == 1 and '分からない' in out.get('systemMessage', '')
+
+
 MOVED = [
     "printf 'fix: tidy' > msg.txt && git commit -F msg.txt",
     "git log -1 --format=%B | tee msg.txt && git commit -F msg.txt",
