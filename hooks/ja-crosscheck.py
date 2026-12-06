@@ -113,6 +113,8 @@ class ShellBuilt(Exception):
 OPERATORS = ('&&', '||', ';;', '|&', ';', '|', '&', '(', ')')
 REDIRECTIONS = ('&>>', '<<<', '<<-', '&>', '<<', '<>', '<&', '>&', '>>', '>|', '<', '>')
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# Unquoted braces around a comma or .., which bash expands into several words.
+BRACE_LIST = re.compile(r'\{[^{}]*(?:,|\.\.)[^{}]*\}')
 ANSI_C = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f',
           'v': '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'}
 
@@ -173,6 +175,8 @@ class _Lexer:
                 self.i += 1
             elif c == '\\' and self._at(1) == '\n':
                 self.i += 2
+            elif self.s.startswith('\\\r\n', self.i):
+                self.i += 3
             elif c == '#':
                 end = self.s.find('\n', self.i)
                 self.i = len(self.s) if end < 0 else end
@@ -244,17 +248,25 @@ class _Lexer:
         start = self.i
         parts = []
         scripts = []
+        bare = []
         while True:
             c = self._at()
             if c is None or c in ' \t\r\n;&|()' or (c in '<>' and self._at(1) != '('):
                 break
+            if c not in '\\\'"$`<>':
+                bare.append(c)
+            elif c != '\\':
+                bare.append('x')
             if c in '<>':
                 self.i += 2
                 scripts.append(self._inner())
                 parts.append(('other', ''))
+            elif self.s.startswith('\\\r\n', self.i):
+                self.i += 3
             elif c == '\\':
                 following = self._at(1)
                 self.i += 2
+                bare.append('x')
                 if following is not None and following != '\n':
                     parts.append(('text', following))
             elif c == "'":
@@ -274,6 +286,8 @@ class _Lexer:
                 parts.append(('text', c))
                 self.i += 1
         raw = self.s[start:self.i]
+        if BRACE_LIST.search(''.join(bare)):
+            parts.append(('other', ''))
         expanded = any(kind != 'text' for kind, _ in parts)
         if not expanded:
             return Word(''.join(text for _, text in parts), raw=raw)
@@ -488,7 +502,7 @@ GIT_POSTING = {
 GIT_NOTES_ADD = _table(
     text='-m --message', file='-F --file', value='-C --reuse-message -c --reedit-message',
     optional='--separator', flag='-f --force --allow-empty --no-separator --stripspace --no-stripspace -e --edit')
-GIT_NOTES = {'add': GIT_NOTES_ADD, 'append': GIT_NOTES_ADD}
+GIT_NOTES = {'add': GIT_NOTES_ADD, 'append': GIT_NOTES_ADD, 'edit': GIT_NOTES_ADD}
 # git subcommands that send no text out; any other word in their place, such as an alias, cannot be told.
 GIT_QUIET = set(
     'add annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap '
@@ -507,11 +521,18 @@ GH_RELEASE = _table(text='-t --title -n --notes', file='-F --notes-file',
                     value='--target --discussion-category --notes-start-tag --tag',
                     flag='-d --draft -p --prerelease --latest --generate-notes --notes-from-tag --verify-tag '
                          '--fail-on-no-commits')
-GH_REPO = _table(text='-d --description',
-                 value='-h --homepage -g --gitignore -l --license -p --template -s --source -r --remote -t --team '
-                       '--default-branch --add-topic --remove-topic --visibility',
-                 flag='--public --private --internal -c --clone --push --add-readme --disable-issues '
-                      '--disable-wiki --include-all-branches --accept-visibility-change-consequences')
+GH_REPO_CREATE = _table(
+    text='-d --description',
+    value='--homepage -g --gitignore -l --license -p --template -s --source -r --remote -t --team',
+    flag='--public --private --internal -c --clone --push --add-readme --disable-issues --disable-wiki '
+         '--include-all-branches')
+GH_REPO_EDIT = _table(
+    text='-d --description',
+    value='-h --homepage --default-branch --add-topic --remove-topic --visibility',
+    flag='--template --accept-visibility-change-consequences --allow-forking --allow-update-branch '
+         '--delete-branch-on-merge --enable-auto-merge --enable-discussions --enable-issues --enable-merge-commit '
+         '--enable-projects --enable-rebase-merge --enable-squash-merge --enable-wiki --enable-advanced-security '
+         '--enable-secret-scanning --enable-secret-scanning-push-protection')
 GH_LABEL = _table(text='-d --description', value='-c --color -n --name', flag='-f --force')
 GH_POSTING = {
     ('pr', 'create'): {**GH_TEXT, **_table(
@@ -529,6 +550,7 @@ GH_POSTING = {
                             value='-A --author-email --match-head-commit',
                             flag='--admin --auto -d --delete-branch --disable-auto -m --merge -r --rebase -s --squash'),
     ('pr', 'close'): _table(text='-c --comment', flag='-d --delete-branch'),
+    ('pr', 'revert'): _table(text='-t --title -b --body', file='-F --body-file', flag='-d --draft'),
     ('pr', 'reopen'): _table(text='-c --comment'),
     ('issue', 'create'): {**GH_TEXT, **_table(
         value='-a --assignee -l --label -m --milestone -p --project -T --template --recover',
@@ -542,8 +564,8 @@ GH_POSTING = {
     ('issue', 'reopen'): _table(text='-c --comment'),
     ('release', 'create'): GH_RELEASE,
     ('release', 'edit'): GH_RELEASE,
-    ('repo', 'create'): GH_REPO,
-    ('repo', 'edit'): GH_REPO,
+    ('repo', 'create'): GH_REPO_CREATE,
+    ('repo', 'edit'): GH_REPO_EDIT,
     ('label', 'create'): GH_LABEL,
     ('label', 'edit'): GH_LABEL,
     ('api',): _table(value='-X --method -H --header -q --jq -t --template --cache -p --preview --hostname',
@@ -558,7 +580,7 @@ GH_REPO_OPTION = _table(value='-R --repo', flag='-h --help')
 API_TEXT = {'body', 'title'}
 # gh commands that send no text out, by group; a group of None sends none in any subcommand.
 GH_QUIET = {
-    'pr': set('list view checkout checks diff ready status lock unlock update-branch revert'.split()),
+    'pr': set('list view checkout checks diff ready status lock unlock update-branch'.split()),
     'issue': set('list view status delete transfer pin unpin lock unlock develop'.split()),
     'release': set('list view download delete delete-asset upload verify verify-asset'.split()),
     'repo': set('clone view list fork sync delete archive unarchive rename set-default deploy-key autolink '
@@ -646,9 +668,19 @@ class _Reading:
                          or (not words[0].expanded and words[0].value in RESERVED | WRAPPERS)):
             words.pop(0)
         if words and not words[0].expanded and words[0].value == 'env':
+            env_raw = _raw(words)
             words.pop(0)
             while words and (words[0].value.startswith('-') or ASSIGNMENT.match(words[0].raw)):
-                words = words[2:] if words[0].value in ('-u', '--unset', '-C', '--chdir', '-S') else words[1:]
+                option = words[0].value
+                if ASSIGNMENT.match(words[0].raw) or option in ('-', '-i', '--ignore-environment'):
+                    words = words[1:]
+                elif option in ('-u', '--unset'):
+                    words = words[2:]
+                elif option.startswith('--unset='):
+                    words = words[1:]
+                else:
+                    self._undecided(env_raw)
+                    return
         if not words:
             return
         program = None if words[0].expanded else _program(words[0].value)
@@ -1153,8 +1185,8 @@ def ask(checkers, text, timeout):
     """(name, findings) of the first checker that answers, and the reasons the others did not.
 
     timeout is the limit for all checkers together, in seconds. Each checker runs in a new
-    folder that holds only an empty .git and an empty .env, so it finds no file tree of a
-    repository there; what each still reads from the home folder is in the module docstring."""
+    folder that holds an empty .git, an empty .env and, while codex runs, codex's answer file,
+    so it finds no file tree of a repository there; what each still reads from the home folder is in the module docstring."""
     where = tempfile.mkdtemp(prefix='ja-crosscheck-')
     for stop in ('.git', '.env'):
         open(os.path.join(where, stop), 'w').close()
