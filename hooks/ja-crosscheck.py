@@ -14,14 +14,15 @@ go to the first checker that answers, in the order codex, gemini. A checker is n
 
 The hook splits the line by bash's quoting, comment and line-continuation rules, and takes
 a variable, a command substitution or a brace list, which bash turns into other words, as
-a word it cannot explain; a tilde or a glob is read as written. It reads each command of the line, `bash -c` and `eval` included, and a git or gh
-run by a path; PowerShell commands are read by the same rules. A text counts as read only
-when every word of the command that sends it is explained: a subcommand the hook knows,
-each option in the command's table with its value, and each text either passed on by the
-shell as written or in a UTF-8 file named with no command before it other than git add or
-git status. A command that reaches git or gh without naming it or its subcommand on the
-line passes silently: a variable, function or alias holding git, a script file, a git
-alias defined earlier, or a message an editor writes.
+a word it cannot explain; a tilde or a glob is read as written. It reads each command of
+the line, `bash -c` and `eval` included, and a git or gh run by a path; PowerShell commands
+are read by the same rules. A text counts as read only when every word of the command that
+sends it is explained: a subcommand the hook knows, each option in the command's table with
+its value, and each text either passed on by the shell as written or in a UTF-8 file named
+with no command before it other than git add or git status. A command that reaches git or
+gh without naming it or its subcommand on the line passes silently: a variable, function or
+alias holding git, a script file, a git alias defined earlier, or a message an editor
+writes.
 
 The prompt is the fixed instructions and the texts, without any path or repository name.
 Each call runs in a new temporary folder that holds an empty .git and an empty .env, and
@@ -51,8 +52,8 @@ extension and no MCP server allowed; it still reads the user's own settings and
     git or gh with a posting word in a form the hook cannot follow (an alias, sudo, xargs,
     pwsh -c): in warn mode the text is unchecked; in deny mode the command is refused, and
     goes through when a user entry of the transcript holds `xcheck-skip:` and the first 8
-    hex digits of the command's sha256 (see user_typed). Such a command passes silently when it carries no option
-    that gives a text and shows no Japanese.
+    hex digits of the command's sha256 (see user_typed). Such a command passes silently
+    when it carries no option that gives a text and shows no Japanese.
   - a text with fewer than MIN_JAPANESE Japanese characters is neither sent nor recorded.
 
 Every check is appended to a JSON Lines record without the text: the time, the
@@ -1018,10 +1019,11 @@ def user_typed(transcript_path):
     Not the user's: injected (isMeta) entries, the summary that replaces earlier turns
     (isCompactSummary), a subagent's entries (isSidechain), entries shown only in the
     transcript (isVisibleInTranscriptOnly), tool results, and the spans the harness wraps in
-    HARNESS_TAGS. An entry that holds one of these tags with no closing tag is left out whole,
-    so a token typed beside it does not count; a token in a message of its own does. The
-    transcript format is internal to Claude Code, so a new kind of entry the
-    harness writes as the user's would count until it is listed here."""
+    HARNESS_TAGS. A text that holds one of these tags with no closing tag, either a string
+    entry or one text block of an entry, is left out whole, so a token typed beside the tag
+    does not count; a token in a message of its own, or in another text block, does. The
+    transcript format is internal to Claude Code, so a new kind of entry the harness writes
+    as the user's would count until it is listed here."""
     typed = []
     try:
         with open(transcript_path, encoding='utf-8') as f:
