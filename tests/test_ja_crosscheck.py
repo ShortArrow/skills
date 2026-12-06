@@ -382,6 +382,17 @@ def test_each_check_is_recorded_without_the_text(tmp_path):
     assert '外からの入力' not in raw and '読み方' not in raw and '届かない' not in raw
 
 
+def test_what_a_failing_checker_prints_reaches_neither_the_record_nor_the_agent(tmp_path):
+    script = tmp_path / 'codex_noisy.py'
+    script.write_text('import sys\nsys.stderr.write("token=sk-SECRET123\\n")\nprint("token=sk-SECRET456")\nsys.exit(3)\n',
+                      encoding='utf-8')
+    out = run(tmp_path, COMMIT, [['codex', [sys.executable, str(script)]]])
+    said = json.dumps(out, ensure_ascii=False)
+    raw = (tmp_path / 'log.jsonl').read_text(encoding='utf-8')
+    assert 'SECRET' not in said and 'SECRET' not in raw
+    assert '未確認' in out.get('systemMessage', '') and '3' in log_lines(tmp_path)[0]['why']
+
+
 def test_an_unchecked_text_is_recorded_with_why(tmp_path):
     checker, _ = fake_checker(tmp_path, 'codex', None, exit_code=1)
     run(tmp_path, COMMIT, [checker])
