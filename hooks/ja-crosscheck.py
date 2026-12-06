@@ -72,7 +72,8 @@ TIMEOUT = 45
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
 NEVER = {'claude'}
 # A command that writes a file or changes folder before it posts: a message file read now may not be the one it sends.
-MOVES = re.compile(r'>|\btee\b|(?:^|[\s;&|("\'])(?:cd|pushd)\s|\bgit(?:\.exe)?\b[^;&|\n]*\s-C\b')
+CHANGES_FOLDER = re.compile(r'(?:^|[\s;&|("\'])(?:cd|pushd)\s|\bgit(?:\.exe)?\b[^;&|\n]*\s-C\b')
+MOVES = re.compile(r'>|\btee\b|' + CHANGES_FOLDER.pattern)
 KINDS = ('nonsense', 'twisted')
 OUTGOING = re.compile(r'(?:^|[\s;&|("\'])git(?:\.exe)?(?:\s+-[Cc]\s+[^-\s]\S*|\s+-(?![Cc]\s)\S+)*\s+commit\b'
                       r'|\bgh(?:\.exe)?\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b|\bgh(?:\.exe)?\s+api\b')
@@ -185,7 +186,7 @@ def _outgoing_text(command, cwd):
     return text
 
 
-def default_checkers(schema_file, out_file, workdir):
+def default_checkers(schema_file, out_file, folder):
     """(name, argv) of each checker in the order they are tried, both read-only; see the module docstring for what each reads."""
     codex = shutil.which('codex') or 'codex'
     gemini = shutil.which('gemini') or 'gemini'
@@ -194,7 +195,7 @@ def default_checkers(schema_file, out_file, workdir):
                    '--ephemeral', '--skip-git-repo-check',
                    '--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps',
                    '--disable', 'browser_use', '--disable', 'in_app_browser', '--disable', 'memories',
-                   '-C', workdir, '--output-schema', schema_file, '-o', out_file, '-']),
+                   '-C', folder, '--output-schema', schema_file, '-o', out_file, '-']),
         ('gemini', [gemini, '-p', '', '--skip-trust', '--approval-mode', 'plan', '-e', 'none', '-o', 'json']),
     ]
 
@@ -227,18 +228,15 @@ def user_typed(transcript_path):
 
 
 def repository(command, cwd):
+    """owner/name for the record: the one gh -R names, else the session folder's origin; None after cd or git -C."""
     match = re.search(r'(?:-R|--repo)[ =]([^\s/]+)/([^\s/]+)', command)
     if match:
         return f'{match.group(1)}/{match.group(2)}'
+    if CHANGES_FOLDER.search(command):
+        return None
     p = subprocess.run(['git', '-C', cwd, 'remote', 'get-url', 'origin'], capture_output=True, text=True)
     match = REMOTE.search(p.stdout.strip()) if p.returncode == 0 else None
     return f'{match.group(1)}/{match.group(2)}' if match else None
-
-
-def workdir(cwd):
-    """The top of the repository the command runs in, or cwd when it is not in one."""
-    p = subprocess.run(['git', '-C', cwd, 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
-    return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else cwd
 
 
 def prose(text):
@@ -318,10 +316,19 @@ def run_checker(argv, prompt, where, seconds):
         return code, out.read(MAX_ANSWER).decode('utf-8', 'replace')
 
 
-def ask(checkers, text, timeout, where):
+def ask(checkers, text, timeout):
     """(name, findings) of the first checker that answers, and the reasons the others did not.
 
-    timeout is the limit for all checkers together, in seconds."""
+    timeout is the limit for all checkers together, in seconds. Each checker runs in a new
+    empty folder, so it finds no AGENTS.md, GEMINI.md, settings or file tree of a repository."""
+    where = tempfile.mkdtemp(prefix='ja-crosscheck-')
+    try:
+        return _ask(checkers, text, timeout, where)
+    finally:
+        shutil.rmtree(where, ignore_errors=True)
+
+
+def _ask(checkers, text, timeout, where):
     writer = os.environ.get('JA_CROSSCHECK_WRITER', 'claude').lower()
     with open(PROMPT_FILE, encoding='utf-8') as f:
         prompt = f.read() + text + '\nTEXT>>>\n'
@@ -461,7 +468,7 @@ def verdict(payload):
     checkers = json.loads(os.environ['JA_CROSSCHECK_CHECKERS']) if os.environ.get('JA_CROSSCHECK_CHECKERS') else None
     timeout = float(os.environ.get('JA_CROSSCHECK_TIMEOUT', TIMEOUT))
     started = time.monotonic()
-    name, findings, skipped = ask(checkers, text, timeout, workdir(cwd))
+    name, findings, skipped = ask(checkers, text, timeout)
     seconds = time.monotonic() - started
     if name is None:
         record(mode, repo, text, 'unchecked', seconds=seconds, why='; '.join(skipped))
