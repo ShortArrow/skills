@@ -92,16 +92,18 @@ one that is never closed hides the rest of the body from these section rules,
 though not from the rules refused at every scale,
 and a `<!--` in the middle of a line starts no comment.
 The rules apply to a body given to `gh pr edit` with `--body` as well as with `--body-file`.
-The receiving repository is the one `-R` names,
+The receiving repository is the one named by a pull request URL given to `gh pr edit`,
+else by `-R`, else by `GH_REPO`,
 else the one `gh repo set-default` chose,
-else the first of the `upstream`, `github` and `origin` remotes,
-which is what `gh` takes without a terminal;
+else the first of the `upstream`, `github` and `origin` remotes.
+`gh` without a terminal takes that remote;
 with a terminal and no default,
-`gh` stops and asks for `gh repo set-default`.
+it takes the one repository the remotes and their parents make,
+and stops to ask for a default when they make more than one.
 A repository of the user's own found among those remotes counts as owned only when GitHub says it is not a fork,
 since a pull request from a fork's clone is usually meant for its parent,
 someone else's repository.
-When `-R` names a repository that is none of the clone's remotes,
+When the receiving repository is none of the clone's remotes,
 the clone's template is not that repository's,
 and no section rule applies.
 Someone else's with a template is large,

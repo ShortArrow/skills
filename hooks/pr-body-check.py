@@ -9,13 +9,14 @@ Refused in every repository, because each is wrong at either scale:
 The rest belongs to the small scale only, and is refused only when the scale is known:
 small when the receiving repository's owner is the signed-in gh user, with or without
 a pull request template; large when the owner is someone else and there is a template.
-The receiving repository is the one -R/--repo names, else the one `gh repo set-default`
-chose, else the first of the upstream, github and origin remotes, which is what gh takes
-without a terminal (with one and no default, it stops and asks for `gh repo set-default`).
-A repository of the user's own found among those remotes counts as theirs only when GitHub
-says it is not a fork, since a pull request from a fork's clone is usually meant for its
-parent, someone else's repository. The template is the clone's, and there is none when -R
-names a repository that is none of the clone's remotes.
+The receiving repository is the one a pull request URL given to `gh pr edit` names, else
+-R/--repo, else GH_REPO, else the one `gh repo set-default` chose, else the first of the
+upstream, github and origin remotes. gh without a terminal takes that remote; with one and
+no default, it takes the one repository the remotes and their parents make, and stops to
+ask for a default when they make more than one. A repository of the user's own found among
+those remotes counts as theirs only when GitHub says it is not a fork, since a pull request
+from a fork's clone is usually meant for its parent, someone else's repository. The template
+is the clone's, and there is none when the receiving repository is none of its remotes.
 On the small scale a first body over 120 characters on `gh pr create` is refused
 (pull-request's procedure, step 1). Where the clone's template also has headings, the
 template names what the body may say beyond the diff and every heading in it may be
@@ -53,10 +54,14 @@ HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
+PULL_URL = re.compile(r'^https://github\.com/([^/\s]+)/([^/\s]+)/pull/\d+')
+ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$', re.S)
 
 
 def gh_pr_call(command):
-    """(subcommand, arguments) of the first `gh pr create|edit` in command, or None.
+    """(subcommand, arguments, variables) of the first `gh pr create|edit` in command, or None.
+
+    variables holds the NAME=value assignments written just before `gh`.
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
@@ -71,7 +76,13 @@ def gh_pr_call(command):
                 if token in ('&&', '||', ';', '|'):
                     break
                 rest.append(token)
-            return tokens[i + 2], rest
+            variables = {}
+            for token in reversed(tokens[:i]):
+                found = ASSIGNMENT.match(token)
+                if not found:
+                    break
+                variables.setdefault(found.group(1), found.group(2))
+            return tokens[i + 2], rest, variables
     return None
 
 
@@ -116,17 +127,32 @@ def remote_repo(cwd, remote):
     return (found.group(1), found.group(2)) if found else None
 
 
-def receiving(args, cwd):
+def repository(text):
+    """(owner, name) from OWNER/REPO, HOST/OWNER/REPO, a github.com URL or an SSH address, or None."""
+    found = REMOTE.search(text)
+    if found:
+        return found.group(1), found.group(2)
+    parts = text.rstrip('/').split('/')
+    return (parts[-2], parts[-1]) if len(parts) >= 2 and parts[-2] and parts[-1] else None
+
+
+def receiving(args, cwd, variables=None):
     """(owner, name, named) of the repository the pull request goes to, or None.
 
-    named is True for -R/--repo and for the default `gh repo set-default` wrote into
+    named is True for a pull request URL given to edit, -R/--repo, GH_REPO (written before
+    the command or in the environment), and the default `gh repo set-default` wrote into
     remote.<name>.gh-resolved: "base" for that remote's repository, or a bare owner/name.
     Otherwise it is the first of the upstream, github and origin remotes, which gh takes
     without a terminal, and named is False."""
-    flag = option(args, '--repo', '-R')
-    if flag:
-        parts = flag.split('/')
-        return (parts[-2], parts[-1], True) if len(parts) >= 2 else None
+    for arg in args:
+        found = PULL_URL.match(arg)
+        if found:
+            return found.group(1), found.group(2), True
+    named = (option(args, '--repo', '-R') or (variables or {}).get('GH_REPO')
+             or os.environ.get('GH_REPO'))
+    if named:
+        found = repository(named)
+        return (*found, True) if found else None
     for line in git(cwd, 'config', '--get-regexp', r'^remote\..*\.gh-resolved$').splitlines():
         key, _, value = line.partition(' ')
         if value == 'base':
@@ -339,14 +365,14 @@ def verdict(payload):
         call = gh_pr_call(command)
         if call is None:
             return None
-        subcommand, args = call
+        subcommand, args, variables = call
         body = body_of(args, cwd)
     except (ValueError, OSError) as error:
         return note(f'the body could not be read ({error}), so its links, line breaks and headings were not checked; '
                     'write it to a file and pass it with --body-file.')
     if body is None:
         return None
-    target = receiving(args, cwd)
+    target = receiving(args, cwd, variables)
     template = template_of(cwd) if receives_clone(target, cwd) else None
     found = problems(body, template)
     sectioning = section_problems(body, template)
