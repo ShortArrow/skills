@@ -850,6 +850,33 @@ def test_a_repository_is_read_from_its_value_as_gh_reads_it(tmp_path, value, for
     assert decision(run(form.format(value, 'edit 12 --body-file body.md'), r)) != 'deny'
 
 
+PORT_OR_SCP_AS_GH_READS = ['https://github.com:443/other/proj', 'https://github.com:/other/proj',
+                           'ssh://git@github.com:22/other/proj', 'git@a@github.com:other/proj',
+                           'git@github.com:other/proj?/me/x', 'git@github.com:other/proj#/me/x']
+
+
+@pytest.mark.parametrize('value', PORT_OR_SCP_AS_GH_READS)
+@pytest.mark.parametrize('form', ["GH_REPO='{}' gh pr {}", "gh pr {1} -R '{0}'"])
+def test_a_port_or_an_scp_address_is_read_as_gh_reads_it(tmp_path, value, form):
+    r = clone_of(tmp_path, 'own without a template')
+    assert decision(run(form.format(value, f"create --title t --body '{LONG}'"), r)) != 'deny'
+
+
+def unpinned_edit_on(r, heading='## Zz'):
+    """An edit whose body carries an unpinned blob link, refused in every repository."""
+    return run(f"gh pr edit 12 --body '{UNPINNED}\n{heading}\n'", r)
+
+
+def test_odd_input_still_refuses_what_every_repository_refuses(tmp_path):
+    r = clone_of(tmp_path / 'a', 'own')
+    assert decision(unpinned_edit_on(r, '## Zz\ud800')) == 'deny'
+    assert decision(run(f"gh pr edit 12 --body '{UNPINNED}'", str(r) + '\0x')) == 'deny'
+    odd = clone_of(tmp_path / 'b', 'own')
+    with open(odd / '.git' / 'config', 'ab') as config:
+        config.write(b'[remote "odd"]\n\turl = https://example.org/\xff\n')
+    assert decision(run(f"gh pr edit 12 -R me/proj --body '{UNPINNED}'", odd)) == 'deny'
+
+
 OWN_AS_GH_READS = ['https://github.com/%6De/proj', 'https://x].github.com/me/proj',
                    'https://x℀.github.com/me/proj', 'https://g%C4%B0thub.com/me/proj']
 
