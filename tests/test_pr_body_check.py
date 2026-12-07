@@ -438,3 +438,23 @@ def test_remote_names_are_matched_without_regard_to_case_as_gh_sorts_them(tmp_pa
 def test_the_repo_flag_closing_a_group_of_short_flags_is_read(tmp_path):
     r = someone_elses_target(tmp_path)
     assert decision(run(f"gh pr create -dR other/proj --title t --body '{LONG}'", r)) is None
+
+
+def test_a_flag_value_that_starts_with_a_dash_is_a_value_not_a_flag(tmp_path):
+    r = someone_elses_target(tmp_path)
+    for title in ('--title -webhook', '-t -debug', '-t -dRother/proj'):
+        assert decision(run(f"gh pr create {title} --body '{LONG}'", r)) == 'deny', title
+
+
+def test_a_pull_request_url_is_read_whatever_the_case_of_its_host_or_a_www(tmp_path):
+    r = someone_elses_target(tmp_path)
+    for url in ('https://www.github.com/other/proj/pull/1', 'https://GitHub.com/other/proj/pull/1'):
+        assert decision(run(f'gh pr edit {url} --body-file body.md', r)) is None, url
+
+
+def test_a_command_that_may_point_gh_elsewhere_leaves_the_receiving_repository_untold(tmp_path):
+    r = someone_elses_target(tmp_path)
+    for prefix in ('env -C ../theirs ', 'GIT_DIR=../theirs/.git ', '(cd ../theirs && ',
+                   '. ./ghenv.sh && ', 'source ./ghenv.sh && ', 'GH_HOST=ghe.example.com '):
+        out = run(f"{prefix}gh pr create --title t --body '{LONG}'", r)
+        assert decision(out) is None and context(out), prefix
