@@ -62,6 +62,12 @@ def test_a_command_that_posts_nothing_gets_nothing():
         assert injected(command) == '', command
 
 
+def test_the_body_rule_names_what_a_small_body_may_say_beyond_the_diff():
+    rule = injected('gh pr edit 42 --body-file body.md')
+    for item in ('why this choice', 'when the change shows', 'what was not checked', 'how to undo'):
+        assert item in rule, item
+
+
 if __name__ == '__main__':
     failed = 0
     for name, test in list(globals().items()):
@@ -74,8 +80,3 @@ if __name__ == '__main__':
                 print('FAIL', name, error)
     raise SystemExit(1 if failed else 0)
 
-
-def test_the_body_rule_names_what_a_small_body_may_say_beyond_the_diff():
-    rule = injected('gh pr edit 42 --body-file body.md')
-    for item in ('why this choice', 'when the change shows', 'what was not checked', 'how to undo'):
-        assert item in rule, item
