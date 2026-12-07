@@ -100,23 +100,23 @@ else the first of the `upstream`, `github` and `origin` remotes.
 with a terminal and no default,
 it takes the one repository the remotes and their parents make,
 and stops to ask for a default when they make more than one.
-The hook does not tell the receiving repository where `gh` may read another one than it would:
-`gh` run under a command other than `command` or `exec`,
-such as `env` or `nice`,
-a variable that may redirect `gh` assigned for it (`HOME`, `XDG_CONFIG_HOME`, or a `GH_` or `GIT_` variable other than `GH_REPO` and the pager, editor, browser, prompt and debug ones),
-an earlier command that is `cd`, `pushd`, `popd`, `source`,
-`.` or `eval`, also behind `builtin` or `command`, one that exports,
-declares or unsets such a variable or `GH_REPO`,
-or one that only assigns one, a host other than github.com,
-or two defaults.
-`gh` inside a brace group, an `if`, a loop, after `!` or `time`,
-or after a redirection is read as `gh` alone,
-and a comment or a backslash-newline is read as the shell reads it.
-Only the word in command position is read,
-and the arguments of `export`, `declare`, `typeset`, `local`,
-`readonly` and `unset`,
-so a word in another command's arguments or in quoted text,
+The hook tells the receiving repository only for a command line made of plain words,
+quotes with no `$` in them, backslash-newlines, the separators `&&`,
+`||`, `;`, `|` and newline,
+and the words that open and close a compound command,
+where `gh` is the command word,
+no variable that may redirect it is assigned for it (`HOME`, `XDG_CONFIG_HOME`, or a `GH_` or `GIT_` variable other than `GH_REPO` and the pager, editor, browser, prompt and debug ones),
+and every earlier command is another program or a bash builtin that cannot move the directory or the environment,
+and neither `gh` nor `git` rewriting a default, a remote,
+the configuration or the account.
+A word in another command's arguments or in quoted text,
 such as a commit message, changes nothing.
+Anything else, such as a `$`, a comment, a redirection, a subshell,
+`cd`, `env` or `export`, leaves the receiving repository untold,
+as do a host other than github.com and two defaults.
+An untold call keeps the rule the hook had before:
+a long first body to a repository it guesses from `-R` or the upstream or origin remote is the user's own,
+with no template, is refused, and the rest comes as context.
 A repository of the user's own found among those remotes counts as owned only when GitHub says it is not a fork,
 since a pull request from a fork's clone is usually meant for its parent,
 someone else's repository.

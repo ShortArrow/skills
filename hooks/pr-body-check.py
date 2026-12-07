@@ -13,16 +13,12 @@ The receiving repository is the one a pull request URL given to `gh pr edit` nam
 -R/--repo, else GH_REPO, else the one `gh repo set-default` chose, else the first of the
 upstream, github and origin remotes. gh without a terminal takes that remote; with one and
 no default, it takes the one repository the remotes and their parents make, and stops to
-ask for a default when they make more than one. The receiving repository is not told where
-gh may read another one than the hook would: gh run under a command other than command or
-exec, a variable that may redirect gh assigned for it (HOME, XDG_CONFIG_HOME, a GH_ or GIT_
-variable other than GH_REPO and the pager, editor, browser, prompt and debug ones), an
-earlier simple command that is cd, pushd, popd, source, . or eval (also behind builtin or
-command), that declares, exports or unsets such a variable or GH_REPO, or that only assigns
-one, a host other than github.com, or two defaults. The line is read without its comments
-and backslash-newlines, cut at the control operators and newlines, with redirections taken
-out and the reserved words that open a compound command passed over; only the command
-position of each simple command is read, and the arguments of the declaring builtins. A
+ask for a default when they make more than one. The receiving repository is told only for
+a line in the forms the hook recognises (recognised_commands) where gh is the command word,
+no variable that may redirect gh is assigned for it, and no earlier command moves (moves);
+and not for a host other than github.com or two defaults. An untold call keeps the default
+branch's rule: a long first body to a repository it guesses is the user's own, with no
+template, is refused, and the rest comes as context. A
 repository of the user's own found among those remotes counts as theirs only when GitHub
 says it is not a fork, since a pull request from a fork's clone is usually meant for its
 parent, someone else's repository. The template is the clone's, and there is none when the
@@ -70,11 +66,19 @@ VALUE_LETTERS = 'aBbFHlmprRTt'
 LONG_SWITCHES = ('--draft', '--dry-run', '--editor', '--fill', '--fill-first', '--fill-verbose',
                  '--no-maintainer-edit', '--web', '--remove-milestone', '--help')
 ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$', re.S)
-RESERVED = ('{', '}', '!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'time')
-WRAPPERS = ('builtin', 'command')
-GH_WRAPPERS = ('command', 'exec')
-MOVING_COMMANDS = ('cd', 'pushd', 'popd', 'source', '.', 'eval')
-DECLARING_COMMANDS = ('export', 'declare', 'typeset', 'local', 'readonly', 'unset')
+RESERVED = ('{', '}', '!', 'if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'do', 'done', 'time')
+PUNCTUATION = '();<>|&\n'
+SEPARATORS = ('&&', '||', ';', '|')
+BASH_BUILTINS = ('.', ':', '[', 'alias', 'bg', 'bind', 'break', 'builtin', 'caller', 'cd', 'command',
+                 'compgen', 'complete', 'compopt', 'continue', 'declare', 'dirs', 'disown', 'echo', 'enable',
+                 'eval', 'exec', 'exit', 'export', 'false', 'fc', 'fg', 'getopts', 'hash', 'help', 'history',
+                 'jobs', 'kill', 'let', 'local', 'logout', 'mapfile', 'popd', 'printf', 'pushd', 'pwd', 'read',
+                 'readarray', 'readonly', 'return', 'set', 'shift', 'shopt', 'source', 'suspend', 'test',
+                 'times', 'trap', 'true', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'unset', 'wait')
+HARMLESS_BUILTINS = (':', '[', 'bg', 'bind', 'break', 'caller', 'compgen', 'complete', 'compopt', 'continue',
+                     'dirs', 'disown', 'echo', 'exit', 'false', 'fg', 'help', 'jobs', 'kill', 'logout', 'pwd',
+                     'return', 'shift', 'suspend', 'test', 'times', 'true', 'type', 'ulimit', 'umask', 'wait')
+CONFIGURING_WORDS = {'gh': ('set-default', 'auth', 'config', 'alias'), 'git': ('remote', 'config')}
 HARMLESS_VARIABLES = ('GH_PAGER', 'GH_EDITOR', 'GH_BROWSER', 'GH_DEBUG', 'GH_PROMPT_DISABLED',
                       'GH_NO_UPDATE_NOTIFIER', 'GH_SPINNER_DISABLED', 'GIT_EDITOR', 'GIT_PAGER',
                       'GIT_TERMINAL_PROMPT')
@@ -88,26 +92,18 @@ def redirecting(name):
             or name.startswith(('GH_', 'GIT_')) and name not in HARMLESS_VARIABLES)
 
 
-def shell_text(command):
-    """command with its comments and backslash-newlines taken out, as the shell reads it.
-
-    A comment is a # that starts a word outside quotes and runs to the end of its line; a
-    # inside a word or in quotes is the word's. A backslash-newline outside single quotes
-    joins the two lines."""
-    out, quote, i = [], None, 0
-    while i < len(command):
-        char = command[i]
-        if char == '\\' and quote != "'":
-            if command[i + 1:i + 2] != '\n':
-                out.append(command[i:i + 2])
-            i += 2
-            continue
+def comments_removed(text):
+    """text without its comments: a # that starts a word outside quotes runs to the end of its line."""
+    out, quote = [], None
+    i = 0
+    while i < len(text):
+        char = text[i]
         if quote:
             quote = None if char == quote else quote
         elif char in '"\'':
             quote = char
-        elif char == '#' and (not out or out[-1][-1] in ' \t\n;&|()<>'):
-            while i < len(command) and command[i] != '\n':
+        elif char == '#' and (not out or out[-1] in ' \t\n' + PUNCTUATION):
+            while i < len(text) and text[i] != '\n':
                 i += 1
             continue
         out.append(char)
@@ -115,31 +111,51 @@ def shell_text(command):
     return ''.join(out)
 
 
-def simple_commands(command):
-    """The simple commands of a shell command line, each as (assignments, words).
+def unquoted_operators(text):
+    """The runs of operator characters outside quotes, in order, as shlex groups them."""
+    runs, run, quote = [], '', None
+    for char in text:
+        if quote:
+            quote = None if char == quote else quote
+        elif char in '"\'':
+            quote = char
+        elif char in PUNCTUATION:
+            run += char
+            continue
+        if run:
+            runs.append(run)
+            run = ''
+    return runs + [run] if run else runs
 
-    The line is read as the shell reads it: comments and backslash-newlines taken out, words
-    split with quoted text kept as one word, cut at the control operators (`&&`, `||`, `;`,
-    `|`, `&`, `(`, `)`, a newline), with each redirection and its target taken out. The
-    reserved words that open a compound command (`{`, `!`, `if`, `then`, `do`, `time` and
-    the like) are passed over, the NAME=value words after them are the assignments, and the
-    rest are the words, the first of which is the command."""
-    lexer = shlex.shlex(shell_text(command), posix=True, punctuation_chars='();<>|&\n')
+
+def recognised_commands(command):
+    """The simple commands of command, each as (assignments, words), or None where the line
+    holds a form the hook does not model.
+
+    Recognised: words, single and double quotes with no expansion in them, backslash-newline,
+    the separators &&, ||, ;, | and newline, the reserved words that open and close a compound
+    command, `time -p`, and NAME=value assignments. Anything else (a $, a backslash, a
+    comment, a redirection, a subshell, a background &, a quoted word made only of operator
+    characters, an assignment in a form the shell spells otherwise, or a variable gh reads
+    written in another case) makes the line unrecognised."""
+    text = command.replace('\\\r\n', '').replace('\\\n', '')
+    if any(char in text for char in '$\\`') or comments_removed(text) != text:
+        return None
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace = ' \t\r'
     lexer.whitespace_split = True
     lexer.commenters = ''
-    found, current, target = [], [], False
-    for token in lexer:
-        if token and set(token) <= set('();<>|&\n'):
-            if '<' in token or '>' in token:
-                if current and current[-1].isdigit():
-                    current.pop()
-                target = True
-            else:
-                found.append(current)
-                current, target = [], False
-        elif target:
-            target = False
+    tokens = list(lexer)
+    operators = [token for token in tokens if set(token) <= set(PUNCTUATION)]
+    if operators != unquoted_operators(text):
+        return None
+    found, current = [], []
+    for token in tokens:
+        if token in operators:
+            if token.replace('\n', '') not in ('', *SEPARATORS):
+                return None
+            found.append(current)
+            current = []
         else:
             current.append(token)
     found.append(current)
@@ -154,60 +170,66 @@ def simple_commands(command):
         while at < len(words) and ASSIGNMENT.match(words[at]):
             at += 1
         assignments = dict(ASSIGNMENT.match(w).groups() for w in words[first:at])
+        if any(name != name.upper() and redirecting(name.upper()) for name in assignments):
+            return None
+        if at < len(words) and '=' in words[at]:
+            return None
         commands.append((assignments, words[at:]))
     return commands
-
-
-def command_at(words):
-    """The index of the command a simple command runs, looking through `builtin` and `command`."""
-    at = 0
-    while at < len(words) - 1 and words[at] in WRAPPERS:
-        at += 1
-    return at
 
 
 def moves(assignments, words):
     """Whether a simple command run before gh may change which repository gh reads.
 
-    It does when it only assigns a variable that redirects, when it is cd, pushd, popd,
-    source, . or eval, or when it is export, declare, typeset, local, readonly or unset with
-    an argument that names such a variable or that the shell expands. Assignments before a
-    command are that command's alone and move nothing."""
+    It does when it only assigns a variable that redirects, when it is a bash builtin that
+    is not in HARMLESS_BUILTINS (cd, source, eval, export, set, alias, trap and the rest can
+    each move the directory, the environment or what `gh` names), or when it is gh or git
+    rewriting a default, a remote, the configuration or the account. Another program runs
+    in its own process and moves nothing; assignments before it are its alone."""
     if not words:
         return any(map(redirecting, assignments))
-    at = command_at(words)
-    if words[at] in MOVING_COMMANDS:
-        return True
-    return words[at] in DECLARING_COMMANDS and any(
-        '$' in word or redirecting(word.split('=', 1)[0]) for word in words[at + 1:])
+    if words[0] in BASH_BUILTINS:
+        return words[0] not in HARMLESS_BUILTINS
+    return any(word in CONFIGURING_WORDS.get(words[0], ()) for word in words[1:])
+
+
+def whole_line_call(command):
+    """(subcommand, arguments) of the first `gh pr create|edit` read the default branch's way:
+    the whole line split as one, gh found anywhere, its arguments up to the next separator."""
+    tokens = shlex.split(command)
+    for i in range(len(tokens) - 2):
+        if tokens[i] == 'gh' and tokens[i + 1] == 'pr' and tokens[i + 2] in ('create', 'edit'):
+            rest = []
+            for token in tokens[i + 3:]:
+                if token in SEPARATORS:
+                    break
+                rest.append(token)
+            return tokens[i + 2], rest
+    return None
 
 
 def gh_pr_call(command):
     """(subcommand, arguments, variables) of the first `gh pr create|edit` in command, or None.
 
-    variables holds the assignments of gh's own simple command. It is None where gh may read
-    another repository than the hook would: gh runs under a command other than `command` or
-    `exec` (`env`, `nice`), its assignments set a redirecting variable other than GH_REPO, or
-    an earlier simple command moves (see moves). Only the command position is read, and the
-    arguments of export, declare, typeset, local, readonly and unset, so a word in another
-    command's arguments or in quoted text changes nothing.
+    variables holds the assignments of gh's own simple command, and is None where the
+    receiving repository is untold: the line is not one recognised_commands reads, gh is not
+    the command word of its simple command, gh's assignments set a redirecting variable other
+    than GH_REPO, or an earlier simple command moves (see moves). An untold call is read the
+    default branch's way (whole_line_call).
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
         return None
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
-    commands = simple_commands(command)
-    for index, (assignments, words) in enumerate(commands):
-        at = next((i for i in range(len(words) - 2) if words[i] == 'gh' and words[i + 1] == 'pr'
-                   and words[i + 2] in ('create', 'edit')), None)
-        if at is None:
-            continue
-        told = (all(word in GH_WRAPPERS for word in words[:at])
-                and not any(redirecting(name) and name != 'GH_REPO' for name in assignments)
-                and not any(moves(*earlier) for earlier in commands[:index]))
-        return words[at + 2], words[at + 3:], assignments if told else None
-    return None
+    commands = recognised_commands(command)
+    for index, (assignments, words) in enumerate(commands or []):
+        if words[:2] == ['gh', 'pr'] and words[2:3] in (['create'], ['edit']):
+            told = (not any(redirecting(name) and name != 'GH_REPO' for name in assignments)
+                    and not any(moves(*earlier) for earlier in commands[:index]))
+            return words[2], words[3:], assignments if told else None
+    call = whole_line_call(command)
+    return (*call, None) if call else None
 
 
 def read_flags(args):
@@ -415,6 +437,30 @@ def scale(owner, login, template):
     return None
 
 
+def guessed_owner(args, cwd):
+    """The owner the default branch guessed: -R/--repo, else the upstream remote, else origin."""
+    named = option(args, '--repo', '-R')
+    if named:
+        return named.split('/')[-2] if '/' in named else None
+    for remote in ('upstream', 'origin'):
+        found = REMOTE.search(git(cwd, 'remote', 'get-url', remote))
+        if found:
+            return found.group(1)
+    return None
+
+
+def guessed_scale(owner, login, template):
+    """The default branch's scale, kept for an untold call so that its refusal of a long first
+    body stands: 'small' for the user's own repository without a template, 'large' for
+    someone else's with one, otherwise None."""
+    if not owner or not login:
+        return None
+    own = owner.lower() == login.lower()
+    if own and template is None:
+        return 'small'
+    return 'large' if not own and template is not None else None
+
+
 def outside_code(body):
     """(line number, line) for each line outside fenced code blocks."""
     fenced = False
@@ -546,7 +592,10 @@ def verdict(payload):
     sectioning = section_problems(body, template)
     long_first = subcommand == 'create' and len(body.strip()) > FIRST_BODY_LIMIT
     user = login() if sectioning or long_first else None
-    size = scale(settled_owner(target, user), user, template) if sectioning or long_first else None
+    if variables is None:
+        size = 'small' if long_first and guessed_scale(guessed_owner(args, cwd), user, template) == 'small' else None
+    else:
+        size = scale(settled_owner(target, user), user, template) if sectioning or long_first else None
     if sectioning and size == 'small':
         found.extend(sectioning)
     elif sectioning and size is None and not found and not long_first:
