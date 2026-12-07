@@ -542,6 +542,10 @@ UNTOLD = {
     'before a pipe': ('', ' | git remote add upstream https://github.com/other/proj.git'),
     'with a carriage return inside an assignment': ('FOO=1\rGH_REPO=other/proj ', ''),
     'after git mv into the git directory': ('git mv -f evil.cfg .git/config ; ', ''),
+    'in a loop whose quoted done is a command': ("for i in 1 2; do 'done'; ", '; cd ../theirs; done'),
+    'after a brace expansion that hides an option': (
+        'git fetch {"--upload-pack=git remote add upstream x ;:",.} ; ', ''),
+    'after git log whose -m is a switch': ("git log -m -1 -m --output=.git/config && ", ''),
     'after a name reference': ('declare -n r=GIT_DIR; export r=../theirs/.git; ', ''),
     'with GH_REPO in lower case': ('gh_repo=other/proj ', ''),
     'after an alias': ("shopt -s expand_aliases; alias gh='GH_REPO=other/proj gh'\n", ''),
@@ -797,6 +801,15 @@ BODY_NEVER_SENT = {
     'the long create is only an argument of echo': (
         'echo prints the words; gh never runs that create',
         f"echo gh pr create --title t --body '{LONG}'; gh pr edit 1 --body ok"),
+    'the long body is on a line of its own': (
+        'the shell runs --body as a command of its own, so gh gets only --body-file',
+        f"gh pr create --title t --body-file ok.md\n--body '{LONG}'"),
+    'origin is a gist': (
+        'gh finds no GitHub repository among the remotes and sends nothing',
+        f"gh pr create --title t --body '{LONG}'", 'https://gist.github.com/me/proj.git'),
+    'origin is a local folder whose path holds github.com': (
+        'gh finds no GitHub repository among the remotes and sends nothing',
+        f"gh pr create --title t --body '{LONG}'", 'C:/src/github.com/me/proj'),
 }
 
 
@@ -804,9 +817,19 @@ BODY_NEVER_SENT = {
 def test_a_body_gh_never_sends_is_not_refused(tmp_path, name):
     """Named exceptions to the table's rule: the default branch refused a body here that gh
     never sends."""
-    reason, command = BODY_NEVER_SENT[name]
+    reason, command, *origin = BODY_NEVER_SENT[name]
     assert reason
-    assert decision(run(command, clone_of(tmp_path, 'own without a template'))) != 'deny'
+    r = clone_of(tmp_path, 'own without a template')
+    if origin:
+        subprocess.run(['git', '-C', str(r), 'remote', 'set-url', 'origin', origin[0]], check=True)
+    assert decision(run(command, r)) != 'deny'
+
+
+@pytest.mark.parametrize('flag', ['{-R,other/proj}', '{--repo,other/proj}'])
+def test_a_brace_expansion_that_makes_the_repo_flag_is_untold(tmp_path, flag):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(f"gh pr create {flag} --title t --body '{LONG}'", r)) != 'deny'
+    assert decision(run(f'gh pr edit 12 {flag} --body-file body.md', r)) != 'deny'
 
 
 def test_every_bash_builtin_is_classified():
