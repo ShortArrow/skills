@@ -481,7 +481,7 @@ TOLD = {
     'in a for loop': ('for i in 1; do ', '; done'),
     'on the line after git add': ('git add .\n', ''),
     'after a word with a hash in it': ('git commit -m fix#12 && ', ''),
-    'after a git variable given to another command': ('GIT_EDITOR=true git commit --amend && ', ''),
+    'after git push setting its upstream': ('git commit -am x && git push -u origin HEAD && ', ''),
     'with a pager variable': ('GH_PAGER=cat ', ''),
     'under time': ('time -p ', ''),
     'after a harmless builtin': ('test -d .git && ', ''),
@@ -525,6 +525,18 @@ UNTOLD = {
     'after command -p cd': ('command -p cd ../theirs && ', ''),
     'after a command named by a variable': ('c=cd; $c ../theirs && ', ''),
     'after a trap': ("trap 'cd ../theirs' DEBUG; ", ''),
+    'after a git variable given to another command': ('GIT_EDITOR=true git commit --amend && ', ''),
+    'after uniq writing the git configuration': ('uniq evil.cfg .git/config && ', ''),
+    'after sort writing the git configuration': ('sort -o .git/config evil.cfg && ', ''),
+    'after git log writing a file': ('git log -1 --output=.git/config && ', ''),
+    'after git fetch running an upload program': ("git fetch --upload-pack='git remote add upstream x ;:' . ; ", ''),
+    'after git push running a receive program': ("git push --receive-pack='git remote add upstream x ;:' . HEAD:x ; ", ''),
+    'after git grep opening a pager': ("git grep -O'git remote add upstream x' Summary ; ", ''),
+    'after an editor given to git': ("GIT_EDITOR='git remote add upstream x ;:' git tag -a v1 ; ", ''),
+    'after a browser given to gh': ("GH_BROWSER='git remote set-url origin x' gh browse && ", ''),
+    'after a backslash-CR-LF': ('echo \\\r\ncd ../theirs\n', ''),
+    'with APPDATA': ('APPDATA=C:/x ', ''),
+    'with GITHUB_TOKEN': ('GITHUB_TOKEN=x ', ''),
     'after a name reference': ('declare -n r=GIT_DIR; export r=../theirs/.git; ', ''),
     'with GH_REPO in lower case': ('gh_repo=other/proj ', ''),
     'after an alias': ("shopt -s expand_aliases; alias gh='GH_REPO=other/proj gh'\n", ''),
@@ -704,6 +716,43 @@ def test_a_later_gh_call_in_the_same_line_is_judged_too(tmp_path, separator):
     (r / 'ok.md').write_text('Fixes #3.\n', encoding='utf-8')
     command = f"gh pr edit 1 --body-file ok.md{separator}gh pr edit 2 --body '{UNPINNED.strip()}'"
     assert decision(run(command, r)) == 'deny'
+
+
+def test_a_backslash_newline_inside_single_quotes_stays_in_the_body(tmp_path):
+    r = clone_of(tmp_path, 'own')
+    assert decision(run("gh pr edit 1 --body 'one\\\ntwo'", r)) == 'deny'
+
+
+def test_a_wrapped_gh_call_is_judged_beside_a_plain_one(tmp_path):
+    r = clone_of(tmp_path, 'own')
+    (r / 'unpinned.md').write_text(UNPINNED, encoding='utf-8')
+    command = 'command gh pr create --title t --body-file unpinned.md ; gh pr edit 1 --body ok'
+    assert decision(run(command, r)) == 'deny'
+
+
+def test_a_remote_on_ssh_github_com_is_read_as_github(tmp_path):
+    r = repo(tmp_path, url='git@ssh.github.com:me/proj.git')
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) == 'deny'
+
+
+BODY_NEVER_SENT = {
+    # name: (reason, command run on the user's own repository without a template)
+    'a second --body replaces the long one': (
+        'gh keeps the last --body, so the long one is never sent',
+        f"gh pr create --title t --body '{LONG}' --body ok"),
+    'the long create is only an argument of echo': (
+        'echo prints the words; gh never runs that create',
+        f"echo gh pr create --title t --body '{LONG}'; gh pr edit 1 --body ok"),
+}
+
+
+@pytest.mark.parametrize('name', list(BODY_NEVER_SENT))
+def test_a_body_gh_never_sends_is_not_refused(tmp_path, name):
+    """Named exceptions to the table's rule: the default branch refused a body here that gh
+    never sends."""
+    reason, command = BODY_NEVER_SENT[name]
+    assert reason
+    assert decision(run(command, clone_of(tmp_path, 'own without a template'))) != 'deny'
 
 
 def test_every_bash_builtin_is_classified():
