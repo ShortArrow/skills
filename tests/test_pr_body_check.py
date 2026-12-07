@@ -636,6 +636,12 @@ EXCEPTIONS = {
     'GH_REPO on the line names someone else\'s repository on a github.com subdomain': (
         'gh reads a host ending in .github.com as github.com; the default branch never read GH_REPO',
         {}, {}, 'GH_REPO=api.github.com/other/proj ', '', None, 'false'),
+    'GH_REPO on the line names someone else\'s repository with a dotted capital I in the host': (
+        'gh lowers the dotted capital I to i and reads github.com; the default branch never read GH_REPO',
+        {}, {}, "GH_REPO='gİthub.com/other/proj' ", '', None, 'false'),
+    'GH_REPO on the line names someone else\'s repository with an encoded slash': (
+        'gh decodes the path to other/proj; the default branch never read GH_REPO',
+        {}, {}, "GH_REPO='https://github.com/other%2Fproj' ", '', None, 'false'),
     'an untold line with -R joined to someone else\'s repository': (
         'the untold path reads -R as gh does, so the joined value names other/proj',
         {}, {}, 'cd . && ', '-Rother/proj', None, 'false'),
@@ -842,6 +848,25 @@ def test_a_repository_is_read_from_its_value_as_gh_reads_it(tmp_path, value, for
     r = someone_elses_target(tmp_path)
     assert decision(run(form.format(value, f"create --title t --body '{LONG}'"), r)) != 'deny'
     assert decision(run(form.format(value, 'edit 12 --body-file body.md'), r)) != 'deny'
+
+
+OWN_AS_GH_READS = ['https://github.com/%6De/proj', 'https://x].github.com/me/proj',
+                   'https://x℀.github.com/me/proj', 'https://g%C4%B0thub.com/me/proj']
+
+
+@pytest.mark.parametrize('value', OWN_AS_GH_READS)
+@pytest.mark.parametrize('form', ["GH_REPO='{}' gh pr {}", "gh pr {1} -R '{0}'"])
+def test_the_users_own_repository_is_read_from_a_value_python_parses_otherwise(tmp_path, value, form):
+    r = clone_of(tmp_path, 'own without a template')
+    assert decision(run(form.format(value, f"create --title t --body '{LONG}'"), r)) == 'deny'
+
+
+def test_a_value_the_hook_cannot_split_keeps_the_refusal_owed_to_another_call(tmp_path):
+    r = clone_of(tmp_path, 'own without a template')
+    (r / 'unpinned.md').write_text(UNPINNED, encoding='utf-8')
+    (r / 'ok.md').write_text('Fixes #3.\n', encoding='utf-8')
+    command = "gh pr edit 1 --body-file unpinned.md && gh pr edit 2 -R 'https://x].github.com/other/proj' --body-file ok.md"
+    assert decision(run(command, r)) == 'deny'
 
 
 def test_an_empty_repo_flag_gives_way_to_gh_repo(tmp_path):
