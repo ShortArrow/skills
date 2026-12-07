@@ -183,9 +183,10 @@ def remotes(cwd):
 
 
 def destination(args, before, found):
-    """The repository gh sends the call to, read from its words as gh reads them, or None."""
+    """The repository gh sends the call to, read from its words as gh reads them, or None.
+    A pull request URL counts where it is not an option's value."""
     for i, arg in enumerate(args):
-        if PULL_URL.fullmatch(arg):
+        if PULL_URL.fullmatch(arg) and not (i and args[i - 1].startswith('-')):
             return repository(arg)
     for i, arg in enumerate(args):
         if arg in ('-R', '--repo'):
