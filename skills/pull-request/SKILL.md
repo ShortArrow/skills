@@ -106,11 +106,14 @@ quotes with no `$` in them, backslash-newlines, the separators `&&`,
 and the words that open and close a compound command,
 where `gh` is the command word,
 no variable that may redirect it is assigned for it (`HOME`, `XDG_CONFIG_HOME`, or a `GH_` or `GIT_` variable other than `GH_REPO` and the pager, editor, browser, prompt and debug ones),
-and every earlier command is another program or a bash builtin that cannot move the directory or the environment,
-and neither `gh` nor `git` rewriting a default, a remote,
-the configuration or the account.
+and every earlier command is one the hook can vouch for:
+a bash builtin that cannot move the directory or the environment,
+`git` or `gh` with a subcommand that rewrites no remote,
+default or account written straight after it,
+or one of a few programs that only read.
 A word in another command's arguments or in quoted text,
-such as a commit message, changes nothing.
+such as a commit message, changes nothing,
+and every `gh pr create` or `gh pr edit` in the line is judged.
 Anything else, such as a `$`, a comment, a redirection, a subshell,
 `cd`, `env` or `export`, leaves the receiving repository untold,
 as do a host other than github.com and two defaults.
