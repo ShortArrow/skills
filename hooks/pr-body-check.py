@@ -16,7 +16,8 @@ no default, it takes the one repository the remotes and their parents make, and 
 ask for a default when they make more than one. The receiving repository is not told where
 gh may read another one than the hook would: anything but assignments before gh in its part
 of the command, GH_HOST, GIT_DIR or GIT_WORK_TREE set there, an earlier part that changes
-directory, opens a subshell, sources a file or sets variables, or two defaults. A
+directory, opens a subshell, sources a file, exports, declares or unsets variables, or names
+GH_REPO, GH_HOST, GIT_DIR or GIT_WORK_TREE, or two defaults. A
 repository of the user's own found among those remotes counts as theirs only when GitHub
 says it is not a fork, since a pull request from a fork's clone is usually meant for its
 parent, someone else's repository. The template is the clone's, and there is none when the
@@ -75,7 +76,7 @@ def gh_pr_call(command):
     may read another repository than the hook would: something other than assignments
     stands before `gh` in its own part of the command, an assignment sets GH_HOST, GIT_DIR
     or GIT_WORK_TREE, or an earlier part changes the directory, opens a subshell, sources a
-    file, sets variables or names one of those variables.
+    file, exports, declares or unsets variables, or names GH_REPO or one of those variables.
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):

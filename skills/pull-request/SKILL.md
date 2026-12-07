@@ -104,7 +104,9 @@ The hook does not tell the receiving repository where `gh` may read another one 
 anything but assignments before `gh` in its part of the command,
 `GH_HOST`, `GIT_DIR` or `GIT_WORK_TREE` set there,
 an earlier part that changes directory, opens a subshell,
-sources a file or sets variables, or two defaults.
+sources a file, exports, declares or unsets variables,
+or names `GH_REPO`, `GH_HOST`, `GIT_DIR` or `GIT_WORK_TREE`,
+or two defaults.
 A repository of the user's own found among those remotes counts as owned only when GitHub says it is not a fork,
 since a pull request from a fork's clone is usually meant for its parent,
 someone else's repository.
