@@ -1,31 +1,22 @@
 """PreToolUse on `gh pr create` and `gh pr edit`: refuse a body that breaks pull-request's mechanical rules.
 
-Refused in every repository, because each is wrong at either scale:
-  - a github.com `blob/` link whose ref is not a full commit hash, since its line moves;
-  - a line broken with two trailing spaces or a backslash, outside fenced code;
-  - a heading named verified, confirmed or 検証, unless the repository's own
-    pull request template has that heading.
+Refused in every repository: a github.com `blob/` link not pinned to a full commit hash; a
+line broken with two trailing spaces or a backslash outside fenced code; a heading named
+verified, confirmed or 検証 that the clone's template does not have.
 
-Refused on the small scale only:
-  - a first body over 120 characters on `gh pr create` (pull-request's procedure, step 1);
-  - where the clone's template has headings, a heading the template does not have, more
-    than one paragraph before the first heading or in a body with none, and a heading
-    with nothing under it.
+Refused on the small scale only: a first body over 120 characters on `gh pr create`, and,
+where the template has headings, a heading it does not have, more than one paragraph before
+the first heading or in a body with none, and a heading with nothing under it. The scale is
+small when every repository the call can go to is the signed-in gh user's own and GitHub
+records the first of them as not a fork, or, where that cannot be read, when the clone has no
+template. Those repositories are the ones the line names outside the body, after -R, --repo
+or GH_REPO= or in a pull request URL, with GH_REPO from the environment; where it names none,
+the github.com remotes and the defaults. The shell is not parsed. What the small scale would
+refuse elsewhere, and a body the shell builds, comes as context. The login and the fork
+lookup share LOOKUP_SECONDS, below the client's hook timeout.
 
-The scale is small when every repository the call can go to is the signed-in gh user's own
-and GitHub records it as not a fork. The hook does not parse the shell. The repositories are
-those the line names after -R, --repo or GH_REPO= or in a pull request URL, outside the body,
-with GH_REPO from the environment; where none is named, every github.com remote and every
-default `gh repo set-default` chose. The fork lookup asks about the first named repository,
-else origin. Where it cannot be read, a clone without a template whose repositories are all
-the user's is small, so a long first body is refused there. Anything else the small scale
-would refuse comes as context, and so does a body the shell builds (`$(...)`, a heredoc).
-
-The login and the fork lookup share LOOKUP_SECONDS, below the client's hook timeout.
-
-Reads the hook input on stdin. Prints a deny verdict, a context, or nothing.
-Environment (tests): PR_BODY_CHECK_GH_USER replaces `gh config get user`, and
-PR_BODY_CHECK_FORK the fork lookup: 'true', 'false', or '' for an answer that cannot be read.
+Reads the hook input on stdin; prints a deny verdict, a context, or nothing. Tests replace the
+lookups with PR_BODY_CHECK_GH_USER and PR_BODY_CHECK_FORK ('true', 'false', '' unreadable).
 """
 import json
 import os
@@ -105,36 +96,30 @@ def start_clock():
 
 
 def remaining():
-    """Seconds left of LOOKUP_SECONDS since start_clock."""
     return LOOKUP_SECONDS - (time.monotonic() - _started[0])
 
 
-def login():
-    """The signed-in gh user, read from gh's own configuration within half the lookup time, or None."""
-    if 'PR_BODY_CHECK_GH_USER' in os.environ:
-        return os.environ['PR_BODY_CHECK_GH_USER'] or None
+def gh(args, seconds):
+    """gh's output, trimmed, when it succeeds within seconds; else None."""
+    if seconds <= 0:
+        return None
     try:
-        proc = subprocess.run(['gh', 'config', 'get', 'user', '-h', 'github.com'], capture_output=True,
-                              text=True, timeout=min(remaining(), LOOKUP_SECONDS / 2))
+        proc = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=seconds)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    return proc.stdout.strip() or None if proc.returncode == 0 else None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def login():
+    """The signed-in gh user, read within half the lookup time, or None."""
+    if 'PR_BODY_CHECK_GH_USER' in os.environ:
+        return os.environ['PR_BODY_CHECK_GH_USER'] or None
+    return gh(['config', 'get', 'user', '-h', 'github.com'], min(remaining(), LOOKUP_SECONDS / 2)) or None
 
 
 def is_fork(owner, name):
-    """Whether GitHub records the repository as a fork, within the lookup time left, or None
-    when that cannot be read."""
-    if 'PR_BODY_CHECK_FORK' in os.environ:
-        answer = os.environ['PR_BODY_CHECK_FORK']
-    elif remaining() <= 0:
-        return None
-    else:
-        try:
-            proc = subprocess.run(['gh', 'api', f'repos/{owner}/{name}', '--jq', '.fork'],
-                                  capture_output=True, text=True, timeout=remaining())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return None
-        answer = proc.stdout.strip() if proc.returncode == 0 else ''
+    """Whether GitHub records the repository as a fork, read within the lookup time left, or None."""
+    answer = os.environ.get('PR_BODY_CHECK_FORK') if 'PR_BODY_CHECK_FORK' in os.environ else         gh(['api', f'repos/{owner}/{name}', '--jq', '.fork'], remaining())
     return {'true': True, 'false': False}.get(answer)
 
 
