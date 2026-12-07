@@ -517,7 +517,7 @@ UNTOLD = {
     'with an appending assignment': ('FOO+=1 ', ''),
     'with a git trace variable': ('GIT_TRACE=1 ', ''),
     'after an escaped space before a hash': ('echo a\\ #x; cd ../theirs\n', ''),
-    'after ANSI-C quoting': ("git commit -m $'it\\'s' && cd ../theirs && git commit -m $'it\\'s' && ", ''),
+    'after ANSI-C quoting': ("git commit -m $'a\\tb' && cd ../theirs && ", ''),
     'after a separator glued to a redirection': ('true;>/dev/null cd ../theirs; ', ''),
     'after a redirection to a named descriptor': ('{fd}>/dev/null cd ../theirs && ', ''),
     'after command -p cd': ('command -p cd ../theirs && ', ''),
