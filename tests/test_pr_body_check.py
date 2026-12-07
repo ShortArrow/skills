@@ -583,6 +583,52 @@ def test_the_table_has_the_rows_it_claims():
     assert len(ROWS) == (len(TOLD) + len(UNTOLD)) * len(KINDS) * len(CALLS)
 
 
+THEIRS = 'https://github.com/other/proj.git'
+EXCEPTIONS = {
+    # name: (reason, remotes added, git config set, command prefix, joined -R value, GH_REPO, fork)
+    '-R joined to someone else\'s repository': (
+        "gh sends to other/proj; the default branch read the joined flag as no -R and guessed origin",
+        {}, {}, '', '-Rother/proj', None, 'false'),
+    'the last of two -R names someone else\'s repository': (
+        'gh keeps the last value; the default branch took the first',
+        {}, {}, '', '-R me/proj -R other/proj', None, 'false'),
+    'GH_REPO in the environment names someone else\'s repository': (
+        'gh reads GH_REPO before the remotes; the default branch never read it',
+        {}, {}, '', '', 'other/proj', 'false'),
+    'a default names someone else\'s repository': (
+        'gh takes the default gh repo set-default wrote; the default branch never read it',
+        {}, {'remote.origin.gh-resolved': 'other/proj'}, '', '', None, 'false'),
+    'a remote named github points at someone else\'s repository': (
+        'gh ranks a remote named github above origin; the default branch read only upstream and origin',
+        {'github': THEIRS}, {}, '', '', None, 'false'),
+    'an upstream remote with a port points at someone else\'s repository': (
+        'gh drops the port and takes upstream; the default branch could not read the port and fell back to origin',
+        {'upstream': 'ssh://git@github.com:22/other/proj.git'}, {}, '', '', None, 'false'),
+    'the user\'s own fork without a template, guessed from origin': (
+        "a pull request from a fork's clone is usually meant for its parent, someone else's repository",
+        {}, {}, '', '', None, 'true'),
+    'an untold line with -R joined to someone else\'s repository': (
+        'the untold path reads -R as gh does, so the joined value names other/proj',
+        {}, {}, 'cd . && ', '-Rother/proj', None, 'false'),
+}
+
+
+@pytest.mark.parametrize('name', list(EXCEPTIONS))
+def test_where_the_pull_request_goes_to_someone_else_the_default_branch_refusal_is_not_kept(tmp_path, name):
+    """The named exceptions to the table's rule: the default branch refused a long first body
+    here, guessing the user's own repository, while gh sends it elsewhere or the clone is a fork.
+    Refusing a body meant for someone else's repository is the worse error, so it is not kept."""
+    reason, remotes, config, prefix, repo_flag, gh_repo, fork = EXCEPTIONS[name]
+    assert reason
+    r = clone_of(tmp_path, 'own without a template')
+    for remote, url in remotes.items():
+        add_remote(r, remote, url)
+    for key, value in config.items():
+        subprocess.run(['git', '-C', str(r), 'config', key, value], check=True)
+    command = f"{prefix}gh pr create {repo_flag} --title t --body '{LONG}'".replace('  ', ' ')
+    assert decision(run(command, r, fork=fork, gh_repo=gh_repo)) != 'deny'
+
+
 @pytest.mark.parametrize('form', ['-R {}', '-R{}', '-R={}', '--repo {}', '--repo={}', '-dR {}', '-dR{}'])
 def test_each_form_of_the_repo_flag_reads_both_kinds_of_repository(tmp_path, form):
     r = clone_of(tmp_path, 'own')
