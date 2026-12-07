@@ -304,7 +304,7 @@ def test_every_heading_of_the_shared_template_is_read_by_its_name_alone():
 # --- which repository receives the pull request ---------------------------------
 
 def test_an_own_fork_with_only_origin_is_not_read_as_the_receiving_repository(tmp_path):
-    # gh with a terminal offers the fork's parent as the base, so the pull request may go to someone else's.
+    # A pull request from a fork's clone is usually meant for the parent, someone else's repository.
     r = with_shared_template(tmp_path, url='https://github.com/me/proj.git')
     (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
     for fork in ('true', ''):
@@ -340,3 +340,32 @@ def test_a_repo_flag_naming_the_clones_own_remote_keeps_its_template(tmp_path):
     r = with_shared_template(tmp_path, url='https://github.com/me/proj.git')
     (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
     assert decision(run('gh pr edit 3 -R me/proj --body-file body.md', r, fork='true')) == 'deny'
+
+
+def someone_elses_target(tmp_path):
+    """A clone of the user's own repository, not a fork, with the template and a body that breaks a section rule."""
+    r = with_shared_template(tmp_path, url='https://github.com/me/proj.git')
+    (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
+    return r
+
+
+def test_the_short_repo_flag_written_joined_or_with_an_equals_sign_names_the_receiving_repository(tmp_path):
+    r = someone_elses_target(tmp_path)
+    for flag in ('-Rother/proj', '-R=other/proj'):
+        assert decision(run(f"gh pr create {flag} --title t --body '{LONG}'", r)) is None, flag
+        assert decision(run(f'gh pr edit 12 {flag} --body-file body.md', r)) is None, flag
+
+
+def test_a_remote_named_github_comes_before_origin_as_gh_takes_it(tmp_path):
+    r = someone_elses_target(tmp_path)
+    subprocess.run(['git', '-C', str(r), 'remote', 'add', 'github', 'https://github.com/other/proj.git'], check=True)
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) is None
+    assert decision(run('gh pr edit 12 --body-file body.md', r)) is None
+
+
+def test_a_default_set_to_a_bare_owner_and_name_is_the_receiving_repository(tmp_path):
+    # gh repo set-default writes "base" or a bare "owner/name" into remote.<name>.gh-resolved.
+    r = someone_elses_target(tmp_path)
+    subprocess.run(['git', '-C', str(r), 'config', 'remote.origin.gh-resolved', 'other/proj'], check=True)
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) is None
+    assert decision(run('gh pr edit 12 --body-file body.md', r)) is None
