@@ -13,10 +13,12 @@ The receiving repository is the one a pull request URL given to `gh pr edit` nam
 -R/--repo, else GH_REPO, else the one `gh repo set-default` chose, else the first of the
 upstream, github and origin remotes. gh without a terminal takes that remote; with one and
 no default, it takes the one repository the remotes and their parents make, and stops to
-ask for a default when they make more than one. A repository of the user's own found among
-those remotes counts as theirs only when GitHub says it is not a fork, since a pull request
-from a fork's clone is usually meant for its parent, someone else's repository. The template
-is the clone's, and there is none when the receiving repository is none of its remotes.
+ask for a default when they make more than one. Where the command changes directory or sets
+GH_REPO before gh, or two defaults are set, the receiving repository is not told. A
+repository of the user's own found among those remotes counts as theirs only when GitHub
+says it is not a fork, since a pull request from a fork's clone is usually meant for its
+parent, someone else's repository. The template is the clone's, and there is none when the
+receiving repository is none of its remotes.
 On the small scale a first body over 120 characters on `gh pr create` is refused
 (pull-request's procedure, step 1). Where the clone's template also has headings, the
 template names what the body may say beyond the diff and every heading in it may be
@@ -54,14 +56,18 @@ HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
 REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
-PULL_URL = re.compile(r'^https://github\.com/([^/\s]+)/([^/\s]+)/pull/\d+')
+PULL_URL = re.compile(r'^https?://github\.com/([^/\s]+)/([^/\s]+)/pull/\d+')
+SHORT_SWITCHES = 'defw'
+LONG_SWITCHES = ('--remove-milestone',)
 ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$', re.S)
 
 
 def gh_pr_call(command):
     """(subcommand, arguments, variables) of the first `gh pr create|edit` in command, or None.
 
-    variables holds the NAME=value assignments written just before `gh`.
+    variables holds the NAME=value assignments written just before `gh`, or is None when an
+    earlier part of the command changes the directory or mentions GH_REPO, since what gh then
+    reads is not what the hook reads.
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
@@ -76,12 +82,15 @@ def gh_pr_call(command):
                 if token in ('&&', '||', ';', '|'):
                     break
                 rest.append(token)
-            variables = {}
-            for token in reversed(tokens[:i]):
-                found = ASSIGNMENT.match(token)
-                if not found:
+            variables, start = {}, i
+            while start > 0:
+                found = ASSIGNMENT.match(tokens[start - 1])
+                if not found or tokens[start - 1].endswith(';'):
                     break
                 variables.setdefault(found.group(1), found.group(2))
+                start -= 1
+            if any(t in ('cd', 'pushd') or 'GH_REPO' in t for t in tokens[:start]):
+                variables = None
             return tokens[i + 2], rest, variables
     return None
 
@@ -89,16 +98,40 @@ def gh_pr_call(command):
 def option(args, *names):
     """The value of the first of names in args, or None.
 
-    Read in the forms gh accepts: `--x v`, `--x=v`, `-x v`, `-xv` and `-x=v`."""
+    Read in the forms gh accepts: `--x v`, `--x=v`, `-x v`, `-xv`, `-x=v`, and `-x` closing
+    a group of switches such as `-dx v`."""
     for i, arg in enumerate(args):
         for name in names:
             if arg == name and i + 1 < len(args):
                 return args[i + 1]
-            if name.startswith('--') and arg.startswith(name + '='):
-                return arg[len(name) + 1:]
-            if not name.startswith('--') and arg.startswith(name) and len(arg) > len(name):
-                value = arg[len(name):]
+            if name.startswith('--'):
+                if arg.startswith(name + '='):
+                    return arg[len(name) + 1:]
+                continue
+            if not arg.startswith('-') or arg.startswith('--'):
+                continue
+            letters = arg[1:]
+            at = letters.find(name[1])
+            if at < 0 or any(c not in SHORT_SWITCHES for c in letters[:at]):
+                continue
+            value = letters[at + 1:]
+            if value:
                 return value[1:] if value.startswith('=') else value
+            if i + 1 < len(args):
+                return args[i + 1]
+    return None
+
+
+def positional(args):
+    """The first argument that is neither a flag nor a flag's value, or None."""
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg.startswith('-'):
+            skip = '=' not in arg and arg not in LONG_SWITCHES and (arg.startswith('--') or len(arg) == 2)
+        else:
+            return arg
     return None
 
 
@@ -136,24 +169,29 @@ def repository(text):
     return (parts[-2], parts[-1]) if len(parts) >= 2 and parts[-2] and parts[-1] else None
 
 
-def receiving(args, cwd, variables=None):
+def receiving(subcommand, args, cwd, variables):
     """(owner, name, named) of the repository the pull request goes to, or None.
 
-    named is True for a pull request URL given to edit, -R/--repo, GH_REPO (written before
-    the command or in the environment), and the default `gh repo set-default` wrote into
-    remote.<name>.gh-resolved: "base" for that remote's repository, or a bare owner/name.
-    Otherwise it is the first of the upstream, github and origin remotes, which gh takes
-    without a terminal, and named is False."""
-    for arg in args:
-        found = PULL_URL.match(arg)
-        if found:
-            return found.group(1), found.group(2), True
-    named = (option(args, '--repo', '-R') or (variables or {}).get('GH_REPO')
-             or os.environ.get('GH_REPO'))
+    named is True for a pull request URL given to edit as its argument, -R/--repo, GH_REPO
+    (written before the command or in the environment), and the one default
+    `gh repo set-default` wrote into remote.<name>.gh-resolved: "base" for that remote's
+    repository, or a bare owner/name. Otherwise it is the first of the upstream, github and
+    origin remotes, their names matched without regard to case, which gh takes without a
+    terminal, and named is False. None where the command moves or sets GH_REPO before gh
+    (variables is None), where there are two defaults, or where no remote is on github.com."""
+    if variables is None:
+        return None
+    found = PULL_URL.match(positional(args) or '') if subcommand == 'edit' else None
+    if found:
+        return found.group(1), found.group(2), True
+    named = option(args, '--repo', '-R') or variables.get('GH_REPO') or os.environ.get('GH_REPO')
     if named:
         found = repository(named)
         return (*found, True) if found else None
-    for line in git(cwd, 'config', '--get-regexp', r'^remote\..*\.gh-resolved$').splitlines():
+    defaults = git(cwd, 'config', '--get-regexp', r'^remote\..*\.gh-resolved$').splitlines()
+    if len(defaults) > 1:
+        return None
+    for line in defaults:
         key, _, value = line.partition(' ')
         if value == 'base':
             found = remote_repo(cwd, key[len('remote.'):-len('.gh-resolved')])
@@ -161,8 +199,9 @@ def receiving(args, cwd, variables=None):
                 return (*found, True)
         elif value.count('/') == 1:
             return (*value.split('/'), True)
+    names = {name.lower(): name for name in git(cwd, 'remote').split()}
     for remote in ('upstream', 'github', 'origin'):
-        found = remote_repo(cwd, remote)
+        found = remote_repo(cwd, names[remote]) if remote in names else None
         if found:
             return (*found, False)
     return None
@@ -372,7 +411,7 @@ def verdict(payload):
                     'write it to a file and pass it with --body-file.')
     if body is None:
         return None
-    target = receiving(args, cwd, variables)
+    target = receiving(subcommand, args, cwd, variables)
     template = template_of(cwd) if receives_clone(target, cwd) else None
     found = problems(body, template)
     sectioning = section_problems(body, template)

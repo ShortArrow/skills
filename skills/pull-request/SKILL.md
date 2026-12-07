@@ -100,6 +100,9 @@ else the first of the `upstream`, `github` and `origin` remotes.
 with a terminal and no default,
 it takes the one repository the remotes and their parents make,
 and stops to ask for a default when they make more than one.
+Where the command changes directory or sets `GH_REPO` before `gh`,
+or two defaults are set,
+the hook does not tell the receiving repository.
 A repository of the user's own found among those remotes counts as owned only when GitHub says it is not a fork,
 since a pull request from a fork's clone is usually meant for its parent,
 someone else's repository.
