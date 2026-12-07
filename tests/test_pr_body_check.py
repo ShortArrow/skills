@@ -932,6 +932,13 @@ def test_a_value_the_hook_cannot_split_keeps_the_refusal_owed_to_another_call(tm
     assert decision(run(command, r)) == 'deny'
 
 
+@pytest.mark.parametrize('url', ['https://github.com/other/proj/pul%6C/3', 'https://github.com/other/proj/pull/%33',
+                                 'https://github.com/other%2Fproj/pull/3', 'https://github.com/other/proj/pull%2F3'])
+def test_a_pull_request_url_is_read_after_its_path_is_decoded(tmp_path, url):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(f'gh pr edit {url} --body-file body.md', r)) != 'deny'
+
+
 def test_an_empty_repo_flag_gives_way_to_gh_repo(tmp_path):
     r = someone_elses_target(tmp_path)
     assert decision(run(f"GH_REPO=other/proj gh pr create --repo= --title t --body '{LONG}'", r)) != 'deny'
