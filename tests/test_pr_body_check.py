@@ -219,6 +219,7 @@ SHAPES = {
     'a pull request URL of the user\'s own': ('', 'URL me', None, 'own', None),
     'a title naming someone else\'s pull request': ('', "--title 'Follows https://github.com/other/proj/pull/3'", None, None, None),
     'a title naming the user\'s own pull request': ('', "--title 'Follows https://github.com/me/proj/pull/3'", None, None, None),
+    'a title that is someone else\'s pull request URL': ('', '--title https://github.com/other/proj/pull/3', None, None, None),
     'after a commit message with -R in it': ("git commit -m 'accept -R in the hook' && ", '', None, None, None),
     'after gh -R naming someone else\'s': ('gh issue view 5 -R other/proj && ', '', None, None, None),
     'after gh -R naming the user\'s own': ('gh issue view 5 -R me/proj && ', '', None, None, None),
