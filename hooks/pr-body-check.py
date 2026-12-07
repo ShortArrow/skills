@@ -413,21 +413,35 @@ def remote_repo(cwd, remote):
     return (found.group(1), found.group(2)) if found else None
 
 
+def go_lower(text):
+    """text lowered rune by rune as Go's strings.ToLower does: the dotted capital I becomes i,
+    where Python's lower() gives two characters."""
+    return ''.join('i' if char == 'İ' else char.lower() for char in text)
+
+
+def on_github(host):
+    """Whether gh reads host as github.com: github.com or a name ending in .github.com, after
+    percent-decoding and lowering it as Go does; a port makes it another host."""
+    host = go_lower(urllib.parse.unquote(host))
+    return host in GITHUB_HOSTS or host.endswith('.github.com')
+
+
 def repository(text):
     """(owner, name) on github.com from a value gh reads as a repository, read as gh parses it,
-    or None when it names another host or cannot be read.
+    or None when it names another host or cannot be read. Never raises.
 
     OWNER/REPO and HOST/OWNER/REPO are split at their slashes; a URL or an SSH address is split
-    into its host and path, and its query and fragment are dropped. A host of github.com or
-    one ending in .github.com, in any case, is github.com; the first two non-empty parts of the
-    path are the owner and the name, without .git."""
+    by hand into authority and path, its query and fragment dropped, its user taken off at the
+    last @ and its host and path percent-decoded. The path, trimmed of slashes, holds exactly
+    the owner and the name, the name without .git."""
     value = text.strip()
     scp = re.match(r'^[^@/:]+@([^:/]+):(.*)$', value)
     if scp:
         host, path = scp.group(1), scp.group(2)
     elif '://' in value:
-        parts = urllib.parse.urlsplit(value)
-        host, path = parts.hostname or '', parts.path
+        rest = value.split('://', 1)[1].split('#', 1)[0].split('?', 1)[0]
+        authority, _, path = rest.partition('/')
+        host = authority.rpartition('@')[2]
     else:
         parts = value.split('/')
         if len(parts) == 2:
@@ -436,14 +450,13 @@ def repository(text):
             host, path = parts[0], '/'.join(parts[1:])
         else:
             return None
-    host = host.lower()
-    if host not in GITHUB_HOSTS and not host.endswith('.github.com'):
+    if not on_github(host):
         return None
-    segments = [segment for segment in path.split('/') if segment]
-    if len(segments) < 2:
+    segments = urllib.parse.unquote(path).strip('/').split('/')
+    if len(segments) != 2:
         return None
-    name = segments[1][:-len('.git')] if segments[1].endswith('.git') else segments[1]
-    return (segments[0], name) if name else None
+    owner, name = segments[0], segments[1][:-len('.git')] if segments[1].endswith('.git') else segments[1]
+    return (owner, name) if owner and name else None
 
 
 def receiving(subcommand, args, cwd, variables):
@@ -569,9 +582,13 @@ def scale(owner, login, template):
 
 
 def guessed_owner(args, cwd):
-    """The owner the default branch guessed: -R/--repo, else the upstream remote, else origin."""
+    """The owner the default branch guessed: -R/--repo read as gh reads it where it can be, else
+    as the default branch read it, else the upstream remote, else origin."""
     named = option(args, '--repo', '-R')
     if named:
+        found = repository(named)
+        if found:
+            return found[0]
         return named.split('/')[-2] if '/' in named else None
     for remote in ('upstream', 'origin'):
         found = REMOTE.search(git(cwd, 'remote', 'get-url', remote))
