@@ -475,6 +475,11 @@ TOLD = {
     'followed by another command': ('', ' && echo done'),
     'after a pipe': ('echo x | ', ''),
     'after a quoted cd': ("echo 'cd ..' && ", ''),
+    'in a brace group': ('{ ', '; }'),
+    'in an if': ('if true; then ', '; fi'),
+    'negated': ('! ', ''),
+    'in a for loop': ('for i in 1; do ', '; done'),
+    'on the line after git add': ('git add .\n', ''),
 }
 UNTOLD = {
     'after cd': ('cd ../theirs && ', ''),
@@ -486,6 +491,12 @@ UNTOLD = {
     'with GH_HOST': ('GH_HOST=ghe.example.com ', ''),
     'under env': ('env -C ../theirs ', ''),
     'under nice': ('nice -n 19 ', ''),
+    'after cd in a brace group': ('{ cd ../theirs; } && ', ''),
+    'after builtin cd': ('builtin cd ../theirs && ', ''),
+    'after command cd': ('command cd ../theirs && ', ''),
+    'after eval': ('eval cd ../theirs && ', ''),
+    'with a git configuration variable': ('GIT_CONFIG_COUNT=1 ', ''),
+    'after a git configuration variable is assigned': ('GIT_CONFIG_GLOBAL=x; ', ''),
 }
 KINDS = {
     'own': ('https://github.com/me/proj.git', 'me', 'false', True),
@@ -544,3 +555,15 @@ def test_a_pull_request_or_repository_on_a_host_the_hook_does_not_know_is_untold
                     'gh pr edit 3 -R github.example.com/me/proj --body-file body.md'):
         out = run(command, r)
         assert decision(out) is None and context(out), command
+
+
+def test_an_empty_gh_repo_before_gh_is_not_replaced_by_the_one_in_the_environment(tmp_path):
+    r = clone_of(tmp_path, "someone else's")
+    out = run(f"GH_REPO= gh pr create --title t --body '{LONG}'", r, gh_repo='me/proj')
+    assert decision(out) is None
+
+
+def test_a_newline_inside_a_quoted_body_does_not_cut_the_command(tmp_path):
+    r = clone_of(tmp_path, 'own')
+    long_lines = LONG.replace(', ', ',\n')
+    assert decision(run(f"gh pr create --title t --body '{long_lines}'", r)) == 'deny'
