@@ -34,12 +34,16 @@ def repo(tmp_path, url='https://github.com/me/tool.git', template=None):
     return tmp_path
 
 
-def run(command, cwd, user='me', fork='false'):
+def run(command, cwd, user='me', fork='false', gh_repo=None):
     """The hook's output for a Bash call, as the client runs it.
 
-    fork fixes whether GitHub records the receiving repository as a fork: 'true', 'false' or '' (unreadable)."""
+    fork fixes whether GitHub records the receiving repository as a fork: 'true', 'false' or '' (unreadable).
+    gh_repo is GH_REPO in the environment the hook and the command share; None leaves it unset."""
     payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(cwd)})
-    env = {**os.environ, 'PR_BODY_CHECK_GH_USER': user, 'PR_BODY_CHECK_FORK': fork}
+    env = {k: v for k, v in os.environ.items() if k != 'GH_REPO'}
+    env.update({'PR_BODY_CHECK_GH_USER': user, 'PR_BODY_CHECK_FORK': fork})
+    if gh_repo is not None:
+        env['GH_REPO'] = gh_repo
     proc = subprocess.run([sys.executable, HOOK], input=payload.encode('utf-8'), capture_output=True, env=env)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) if proc.stdout.strip() else {}
@@ -369,3 +373,22 @@ def test_a_default_set_to_a_bare_owner_and_name_is_the_receiving_repository(tmp_
     subprocess.run(['git', '-C', str(r), 'config', 'remote.origin.gh-resolved', 'other/proj'], check=True)
     assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) is None
     assert decision(run('gh pr edit 12 --body-file body.md', r)) is None
+
+
+def test_gh_repo_names_the_receiving_repository_as_the_repo_flag_does(tmp_path):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(f"GH_REPO=other/proj gh pr create --title t --body '{LONG}'", r)) is None
+    assert decision(run('GH_REPO=other/proj gh pr edit 12 --body-file body.md', r)) is None
+    assert decision(run('gh pr edit 12 --body-file body.md', r, gh_repo='other/proj')) is None
+
+
+def test_the_pull_request_url_given_to_edit_names_the_receiving_repository(tmp_path):
+    r = someone_elses_target(tmp_path)
+    assert decision(run('gh pr edit https://github.com/other/proj/pull/12 --body-file body.md', r)) is None
+    assert decision(run('gh pr edit https://github.com/me/proj/pull/12 --body-file body.md', r)) == 'deny'
+
+
+def test_a_repo_flag_given_as_a_url_is_read_as_gh_reads_it(tmp_path):
+    r = someone_elses_target(tmp_path)
+    for flag in ('https://github.com/me/proj.git', 'git@github.com:me/proj.git', 'github.com/me/proj'):
+        assert decision(run(f'gh pr edit 12 -R {flag} --body-file body.md', r)) == 'deny', flag
