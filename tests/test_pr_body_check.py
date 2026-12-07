@@ -642,6 +642,12 @@ EXCEPTIONS = {
     'GH_REPO on the line names someone else\'s repository with an encoded slash': (
         'gh decodes the path to other/proj; the default branch never read GH_REPO',
         {}, {}, "GH_REPO='https://github.com/other%2Fproj' ", '', None, 'false'),
+    '-R names someone else\'s repository as an SSH address with a query': (
+        'gh drops the query and sends to other/proj; the default branch took the owner from the query',
+        {}, {}, '', "-R 'git@github.com:other/proj?/me/x'", None, 'false'),
+    'GH_REPO on the line names someone else\'s repository as an SSH address with a fragment': (
+        'gh drops the fragment and sends to other/proj; the default branch never read GH_REPO',
+        {}, {}, "GH_REPO='git@github.com:other/proj#/me/x' ", '', None, 'false'),
     'an untold line with -R joined to someone else\'s repository': (
         'the untold path reads -R as gh does, so the joined value names other/proj',
         {}, {}, 'cd . && ', '-Rother/proj', None, 'false'),
@@ -875,6 +881,28 @@ def test_odd_input_still_refuses_what_every_repository_refuses(tmp_path):
     with open(odd / '.git' / 'config', 'ab') as config:
         config.write(b'[remote "odd"]\n\turl = https://example.org/\xff\n')
     assert decision(run(f"gh pr edit 12 -R me/proj --body '{UNPINNED}'", odd)) == 'deny'
+
+
+@pytest.mark.parametrize('value', ['bob@github.com:me/proj', 'GIT@github.com:me/proj'])
+def test_only_a_lower_case_git_user_makes_an_ssh_address(tmp_path, value):
+    """gh reads any other user@host:path as OWNER/REPO, an owner no account has, as the default branch read it."""
+    r = clone_of(tmp_path, 'own without a template')
+    assert decision(run(f"gh pr create -R '{value}' --title t --body '{LONG}'", r)) != 'deny'
+
+
+def test_a_folder_among_the_templates_keeps_every_repositorys_refusals(tmp_path):
+    r = clone_of(tmp_path, 'own')
+    (r / '.github' / 'PULL_REQUEST_TEMPLATE' / 'sub').mkdir(parents=True)
+    (r / '.github' / 'PULL_REQUEST_TEMPLATE' / 'a.md').write_text('## Summary\n', encoding='utf-8')
+    (r / 'unpinned.md').write_text(UNPINNED, encoding='utf-8')
+    assert decision(run('gh pr edit 1 --add-label x && gh pr edit 2 --body-file unpinned.md', r)) == 'deny'
+
+
+@pytest.mark.parametrize('payload', ['{"tool_name": "Bash", "tool_input": "x", "cwd": "."}',
+                                     '{"tool_name": "Bash", "tool_input": {"command": ["gh"]}, "cwd": "."}'])
+def test_a_malformed_payload_leaves_the_hook_silent(payload):
+    proc = subprocess.run([sys.executable, HOOK], input=payload.encode('utf-8'), capture_output=True)
+    assert (proc.returncode, proc.stdout) == (0, b''), proc.stderr
 
 
 OWN_AS_GH_READS = ['https://github.com/%6De/proj', 'https://x].github.com/me/proj',
