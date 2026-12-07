@@ -71,32 +71,59 @@ Here the body says only what the diff cannot,
 and everything below this section is the rule for that scale.
 Applying the large-project coverage here produces the padded body the moments table refuses.
 
-On Claude Code a hook tells the scale from two cues a machine can read before the command runs:
-whether the receiving repository's owner is the signed-in `gh` user,
-and whether the clone has a pull request template in one of the places `github-paths` names.
-Owned and without a template is small,
-so a first body over 120 characters is refused;
-someone else's with a template is large, and the limit does not apply.
-The other two combinations are not settled by these cues:
-an owned repository with a template may be a team's that reviews at the large scale,
-and someone else's without one may be a small project or a large one that never wrote a template.
-For those, and when the owner,
-the user or the body itself cannot be read,
-the hook adds the rule as context and refuses nothing;
+On Claude Code a hook tells the small scale from what a machine can read before the command runs:
+every repository the call can go to is the signed-in `gh` user's own,
+and GitHub records it as not a fork,
+since a pull request from a fork's clone is usually meant for its parent.
+Those repositories are the ones the command line names after `-R`,
+`--repo` or `GH_REPO=`, or in a pull request URL,
+with `GH_REPO` from the environment; where the line names none,
+they are the clone's `github.com` remotes and the defaults `gh repo set-default` chose.
+The hook reads these as text and does not parse the shell,
+so a word it cannot read leaves the scale untold.
+On the small scale a first body over 120 characters is refused,
+with a template or without one.
+Where the clone's template has headings, three more are refused:
+a heading the template does not have,
+more than one paragraph before the first heading or in a body with none,
+and a heading with nothing under it.
+A list or a code block continues the paragraph before it,
+and a comment line left from the template is not a paragraph,
+so a body of one paragraph may drop every heading and still passes.
+When GitHub cannot be asked whether the repository is a fork,
+a clone without a template whose repositories are all the user's is still small.
+Anywhere else, and when the user or the body itself cannot be read,
+the hook gives what the small scale would refuse as context and refuses nothing;
 the scale is then the writer's call,
 made from the last merged pull requests.
 
 ## Only what the diff cannot say
 
-Three things live outside the diff and inside the body:
+Five things live outside the diff and inside the body:
 
 - **Why this choice.** The alternative that was there and the reason it lost,
   in one sentence each.
 - **How it stays consistent with the code around it.** The convention the change follows is in lines the diff does not touch;
   name it, so the reviewer does not have to check.
-- **When it shows.** The condition under which the change is visible,
+- **When the change shows.** The condition under which the change is visible,
   and the condition under which it is not.
   "Only when the retry budget is exhausted; a first-attempt success is unchanged" tells the reviewer what to try.
+- **What was not checked.** A platform,
+  a path or a case the author did not run, one line each,
+  so the reviewer knows where to look.
+  It is the opposite of a "verified" section:
+  what was run lives in the tests and the checks,
+  and what was not is in neither.
+- **The risk and how to undo it.** Only where reverting the merge does not undo the change:
+  a migration, data already written, a release already published.
+
+This repository's own template, `.github/PULL_REQUEST_TEMPLATE.md`,
+gives each a section: Why, which takes the first two,
+When the change shows, Not checked, and Risk and how to undo.
+A section with nothing to put under it is deleted, heading and all,
+and a body of one paragraph may drop them all;
+a body of more than one goes under them,
+since paragraphs that run on with no heading are what the sections are there to divide.
 
 Everything else in a body is either in the diff or about the author.
 
@@ -217,7 +244,7 @@ and each host covers the command for the session that skips the procedure:
 
 | Host | Cover |
 |---|---|
-| Claude Code | The writing-skills plugin runs a PreToolUse hook (`hooks/pr-body-context.sh`) that injects this rule as context before `gh pr create` and `gh pr edit` run, and the rule of A reply to a review before a reply is posted through `gh pr comment`, `gh pr review` with a body, or `gh api` on a pull request's comment or review endpoint, `issues/<n>/comments` included; a second hook (`hooks/pr-body-check.py`) refuses a body with an unpinned `blob/` link, a line broken with two spaces or a backslash, or a verified heading the template does not have, and a first body over 120 characters where the scale is known to be small |
+| Claude Code | The writing-skills plugin runs a PreToolUse hook (`hooks/pr-body-context.sh`) that injects this rule as context before `gh pr create` and `gh pr edit` run, and the rule of A reply to a review before a reply is posted through `gh pr comment`, `gh pr review` with a body, or `gh api` on a pull request's comment or review endpoint, `issues/<n>/comments` included; a second hook (`hooks/pr-body-check.py`) refuses a body with an unpinned `blob/` link, a line broken with two spaces or a backslash, or a verified heading the template does not have, and, where the scale is known to be small, a first body over 120 characters, a heading the template does not have, a heading with nothing under it, or more than one paragraph before the first heading |
 | Codex | `PreToolUse` in `.codex/hooks.json` or `config.toml` intercepts shell commands (learn.chatgpt.com/docs/hooks); this catalogue does not wire it, so a project adds the same script there or relies on step 1 of the procedure |
 | Copilot | `preToolUse` in `.github/hooks/<name>.json` for Copilot agents (docs.github.com); whether Copilot CLI reads it is not stated there. Not wired by this catalogue; step 1 of the procedure covers the command |
 | Cursor | `beforeShellExecution` or `preToolUse` in `.cursor/hooks.json` (cursor.com/docs/agent/hooks). Not wired by this catalogue; step 1 of the procedure covers the command |
