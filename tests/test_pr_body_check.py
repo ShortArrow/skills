@@ -485,6 +485,8 @@ TOLD = {
     'with a pager variable': ('GH_PAGER=cat ', ''),
     'under time': ('time -p ', ''),
     'after a harmless builtin': ('test -d .git && ', ''),
+    'after a commit whose message is a git word': ('git add config && git commit -m remote && ', ''),
+    'after a gh command whose argument is a gh word': ('gh issue list --label config && ', ''),
 }
 UNTOLD = {
     'after cd': ('cd ../theirs && ', ''),
@@ -529,6 +531,13 @@ UNTOLD = {
     'in a subshell': ('(cd sub && make) && ', ''),
     'after gh repo set-default': ('gh repo set-default other/proj && ', ''),
     'after git remote set-url': ('git remote set-url origin https://github.com/other/proj.git && ', ''),
+    'after git under env': ('env git remote set-url origin https://github.com/other/proj.git && ', ''),
+    'after git config under nice': ('nice git config remote.origin.gh-resolved other/proj && ', ''),
+    'after xargs': ('echo https://github.com/other/proj.git | xargs git remote set-url origin && ', ''),
+    'after sed on the git configuration': ('sed -i s#/me/#/other/# .git/config && ', ''),
+    'after git with a configuration option': ('git -c alias.r=remote r set-url origin https://github.com/other/proj.git && ', ''),
+    'after jobs -x cd': ('jobs -x cd ../theirs && ', ''),
+    'after jobs -x export': ('jobs -x export GH_REPO=other/proj && ', ''),
 }
 KINDS = {
     'own': ('https://github.com/me/proj.git', 'me', 'false', True),
@@ -641,6 +650,14 @@ def test_a_remote_with_a_port_is_read_as_its_repository(tmp_path, url):
 def test_a_quoted_operator_in_an_argument_keeps_the_rest_of_the_call(tmp_path):
     r = clone_of(tmp_path, 'own without a template')
     assert decision(run(f"gh pr create --title '>' --body '{LONG}'", r)) == 'deny'
+
+
+@pytest.mark.parametrize('separator', [';', '; ', ' && '])
+def test_a_later_gh_call_in_the_same_line_is_judged_too(tmp_path, separator):
+    r = clone_of(tmp_path, "someone else's")
+    (r / 'ok.md').write_text('Fixes #3.\n', encoding='utf-8')
+    command = f"gh pr edit 1 --body-file ok.md{separator}gh pr edit 2 --body '{UNPINNED.strip()}'"
+    assert decision(run(command, r)) == 'deny'
 
 
 def test_every_bash_builtin_is_classified():
