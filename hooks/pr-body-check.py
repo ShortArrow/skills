@@ -51,6 +51,7 @@ import re
 import shlex
 import subprocess
 import sys
+import urllib.parse
 
 FIRST_BODY_LIMIT = 120
 UNPINNED = re.compile(r'https://github\.com/[^/\s]+/[^/\s]+/blob/(?![0-9a-f]{40}/)[^\s)>\]]+')
@@ -413,17 +414,36 @@ def remote_repo(cwd, remote):
 
 
 def repository(text):
-    """(owner, name) on github.com from OWNER/REPO, github.com/OWNER/REPO, a URL or an SSH
-    address, or None when it names another host or cannot be read."""
-    found = REMOTE.search(text)
-    if found:
-        return found.group(1), found.group(2)
-    if '://' in text or '@' in text:
+    """(owner, name) on github.com from a value gh reads as a repository, read as gh parses it,
+    or None when it names another host or cannot be read.
+
+    OWNER/REPO and HOST/OWNER/REPO are split at their slashes; a URL or an SSH address is split
+    into its host and path, and its query and fragment are dropped. A host of github.com or
+    one ending in .github.com, in any case, is github.com; the first two non-empty parts of the
+    path are the owner and the name, without .git."""
+    value = text.strip()
+    scp = re.match(r'^[^@/:]+@([^:/]+):(.*)$', value)
+    if scp:
+        host, path = scp.group(1), scp.group(2)
+    elif '://' in value:
+        parts = urllib.parse.urlsplit(value)
+        host, path = parts.hostname or '', parts.path
+    else:
+        parts = value.split('/')
+        if len(parts) == 2:
+            host, path = 'github.com', value
+        elif len(parts) == 3:
+            host, path = parts[0], '/'.join(parts[1:])
+        else:
+            return None
+    host = host.lower()
+    if host not in GITHUB_HOSTS and not host.endswith('.github.com'):
         return None
-    parts = text.strip('/').split('/')
-    if len(parts) == 3 and parts[0].lower() in GITHUB_HOSTS:
-        parts = parts[1:]
-    return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
+    segments = [segment for segment in path.split('/') if segment]
+    if len(segments) < 2:
+        return None
+    name = segments[1][:-len('.git')] if segments[1].endswith('.git') else segments[1]
+    return (segments[0], name) if name else None
 
 
 def receiving(subcommand, args, cwd, variables):
