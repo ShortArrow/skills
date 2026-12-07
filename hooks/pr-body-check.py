@@ -9,6 +9,11 @@ Refused in every repository, because each is wrong at either scale:
 The rest belongs to the small scale only, and is refused only when the scale is known:
 small when the receiving repository's owner is the signed-in gh user, with or without
 a pull request template; large when the owner is someone else and there is a template.
+The receiving repository is the one -R/--repo names, else the remote `gh repo set-default`
+chose, else the upstream remote, else origin. For the last two gh with a terminal also
+offers a fork's parent, so a repository of the user's own there counts as theirs only when
+GitHub says it is not a fork. The template is the clone's, and there is none when -R names
+a repository that is none of the clone's remotes.
 On the small scale a first body over 120 characters on `gh pr create` is refused
 (pull-request's procedure, step 1). Where the clone's template also has headings, the
 template names what the body may say beyond the diff and every heading in it may be
@@ -25,7 +30,8 @@ the cues do not settle it: such a repository may be small or large. Where the sc
 not known, what the small scale would refuse is given as context.
 
 Reads the hook input on stdin. Prints a deny verdict, a context, or nothing.
-Environment: PR_BODY_CHECK_GH_USER replaces `gh config get user` (tests).
+Environment: PR_BODY_CHECK_GH_USER replaces `gh config get user`, and PR_BODY_CHECK_FORK
+('true', 'false', or empty for unreadable) replaces the fork lookup (tests).
 """
 import json
 import os
@@ -94,16 +100,71 @@ def git(cwd, *args):
     return proc.stdout.strip() if proc.returncode == 0 else ''
 
 
-def owner_of(args, cwd):
-    """The receiving repository's owner: -R/--repo, else the upstream remote, else origin."""
-    named = option(args, '--repo', '-R')
-    if named:
-        return named.split('/')[-2] if '/' in named else None
+def remote_repo(cwd, remote):
+    """(owner, name) of a remote on github.com, or None."""
+    found = REMOTE.search(git(cwd, 'remote', 'get-url', remote))
+    return (found.group(1), found.group(2)) if found else None
+
+
+def receiving(args, cwd):
+    """(owner, name, named) of the repository the pull request goes to, or None.
+
+    named is True for -R/--repo and for a remote gh was told to use as the base
+    (`gh repo set-default`), since gh then asks nothing. Otherwise the upstream remote,
+    else origin, is what gh takes without a terminal, and with one it offers a fork's
+    parent too, so named is False."""
+    flag = option(args, '--repo', '-R')
+    if flag:
+        parts = flag.split('/')
+        return (parts[-2], parts[-1], True) if len(parts) >= 2 else None
+    for line in git(cwd, 'config', '--get-regexp', r'^remote\..*\.gh-resolved$').splitlines():
+        key, _, value = line.partition(' ')
+        if value == 'base':
+            found = remote_repo(cwd, key[len('remote.'):-len('.gh-resolved')])
+            if found:
+                return (*found, True)
+        elif value.startswith('base:') and value.count('/') == 1:
+            return (*value[len('base:'):].split('/'), True)
     for remote in ('upstream', 'origin'):
-        found = REMOTE.search(git(cwd, 'remote', 'get-url', remote))
+        found = remote_repo(cwd, remote)
         if found:
-            return found.group(1)
+            return (*found, False)
     return None
+
+
+def is_fork(owner, name):
+    """Whether GitHub records the repository as a fork, or None when that cannot be read."""
+    if 'PR_BODY_CHECK_FORK' in os.environ:
+        answer = os.environ['PR_BODY_CHECK_FORK']
+    else:
+        try:
+            proc = subprocess.run(['gh', 'api', f'repos/{owner}/{name}', '--jq', '.fork'],
+                                  capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        answer = proc.stdout.strip() if proc.returncode == 0 else ''
+    return {'true': True, 'false': False}.get(answer)
+
+
+def settled_owner(target, user):
+    """The receiving repository's owner, or None where the pull request may go elsewhere.
+
+    A guessed repository of the user's own that is a fork, or may be one, is not settled:
+    gh with a terminal offers its parent, someone else's repository, as the base."""
+    if target is None:
+        return None
+    owner, name, named = target
+    if named or not user or owner.lower() != user.lower():
+        return owner
+    return owner if is_fork(owner, name) is False else None
+
+
+def receives_clone(target, cwd):
+    """Whether the receiving repository is one of the clone's remotes, so its template is the clone's."""
+    if target is None or not target[2]:
+        return True
+    repos = filter(None, (remote_repo(cwd, remote) for remote in git(cwd, 'remote').split()))
+    return (target[0].lower(), target[1].lower()) in {(o.lower(), n.lower()) for o, n in repos}
 
 
 def login():
@@ -274,11 +335,13 @@ def verdict(payload):
                     'write it to a file and pass it with --body-file.')
     if body is None:
         return None
-    template = template_of(cwd)
+    target = receiving(args, cwd)
+    template = template_of(cwd) if receives_clone(target, cwd) else None
     found = problems(body, template)
     sectioning = section_problems(body, template)
     long_first = subcommand == 'create' and len(body.strip()) > FIRST_BODY_LIMIT
-    size = scale(owner_of(args, cwd), login(), template) if sectioning or long_first else None
+    user = login() if sectioning or long_first else None
+    size = scale(settled_owner(target, user), user, template) if sectioning or long_first else None
     if sectioning and size == 'small':
         found.extend(sectioning)
     elif sectioning and size is None and not found and not long_first:
