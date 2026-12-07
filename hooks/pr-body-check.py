@@ -7,13 +7,18 @@ verified, confirmed or 検証 that the clone's template does not have.
 Refused on the small scale only: a first body over 120 characters on `gh pr create`, and,
 where the template has headings, a heading it does not have, more than one paragraph before
 the first heading or in a body with none, and a heading with nothing under it. The scale is
-small when every repository the call can go to is the signed-in gh user's own and GitHub
-records the first of them as not a fork, or, where that cannot be read, when the clone has no
-template. Those repositories are the ones the line names outside the body, after -R, --repo
-or GH_REPO= or in a pull request URL, with GH_REPO from the environment; where it names none,
-the github.com remotes and the defaults. The shell is not parsed. What the small scale would
-refuse elsewhere, and a body the shell builds, comes as context. The login and the fork
-lookup share LOOKUP_SECONDS, below the client's hook timeout.
+small when the repository gh sends to is the signed-in gh user's own and GitHub does not
+record it as a fork, and either
+  - every repository named anywhere on the line outside the body (after -R, --repo or
+    GH_REPO=, or in a pull request URL), GH_REPO from the environment, and every github.com
+    remote and default is the user's too, and GitHub records it as not a fork; or
+  - the clone has no template, the owner after -R or --repo, else of the upstream remote,
+    else of origin, is the user, and GitHub does not answer that it is a fork.
+The repository gh sends to is read from the gh call's words as gh reads them: a pull request
+URL, -R or --repo, GH_REPO= in front of gh or from the environment, the default, then the
+remotes named upstream, github and origin. Where the small scale cannot be told, what it would
+refuse comes as context, and so does a body the shell builds. Reading the remotes, the login
+and the fork lookup share LOOKUP_SECONDS, below the client's hook timeout.
 
 Reads the hook input on stdin; prints a deny verdict, a context, or nothing. Tests replace the
 lookups with PR_BODY_CHECK_GH_USER and PR_BODY_CHECK_FORK ('true', 'false', '' unreadable).
@@ -37,12 +42,14 @@ TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'do
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
 NAMED = re.compile(r"""(?<![\w-])(?:--repo|-[A-Za-z]*R|GH_REPO)['"]?(?:=|\s+)?['"]?([^\s'"]*)""")
 PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+""", re.I)
+ASSIGNMENT = re.compile(r'(?:^|[;&|(])(\w+)=([^;&|]*)$')
 GITHUB_HOSTS = ('github.com', 'www.github.com', 'ssh.github.com')
 _started = [0.0]
 
 
 def gh_pr_call(command):
-    """(subcommand, arguments) of the first `gh pr create|edit` in command, or None.
+    """(subcommand, arguments, variables set in front of gh) of the first `gh pr create|edit`
+    in command, or None.
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
@@ -57,7 +64,13 @@ def gh_pr_call(command):
                 if token in ('&&', '||', ';', '|'):
                     break
                 rest.append(token)
-            return tokens[i + 2], rest
+            before = {}
+            for token in reversed(tokens[:i]):
+                assignment = ASSIGNMENT.search(token)
+                if not assignment:
+                    break
+                before.setdefault(*assignment.groups())
+            return tokens[i + 2], rest, before
     return None
 
 
@@ -86,14 +99,6 @@ def body_of(args, cwd):
         return handle.read()
 
 
-def git(cwd, *args):
-    try:
-        proc = subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, timeout=10)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ''
-    return proc.stdout.strip() if proc.returncode == 0 else ''
-
-
 def start_clock():
     _started[0] = time.monotonic()
 
@@ -102,12 +107,12 @@ def remaining():
     return LOOKUP_SECONDS - (time.monotonic() - _started[0])
 
 
-def gh(args, seconds):
-    """gh's output, trimmed, when it succeeds within seconds; else None."""
+def output(args, seconds):
+    """The command's output, trimmed, when it succeeds within seconds; else None."""
     if seconds <= 0:
         return None
     try:
-        proc = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=seconds)
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=seconds)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return proc.stdout.strip() if proc.returncode == 0 else None
@@ -117,12 +122,15 @@ def login():
     """The signed-in gh user, read within half the lookup time, or None."""
     if 'PR_BODY_CHECK_GH_USER' in os.environ:
         return os.environ['PR_BODY_CHECK_GH_USER'] or None
-    return gh(['config', 'get', 'user', '-h', 'github.com'], min(remaining(), LOOKUP_SECONDS / 2)) or None
+    return output(['gh', 'config', 'get', 'user', '-h', 'github.com'], min(remaining(), LOOKUP_SECONDS / 2)) or None
 
 
 def is_fork(owner, name):
     """Whether GitHub records the repository as a fork, read within the lookup time left, or None."""
-    answer = os.environ.get('PR_BODY_CHECK_FORK') if 'PR_BODY_CHECK_FORK' in os.environ else         gh(['api', f'repos/{owner}/{name}', '--jq', '.fork'], remaining())
+    if 'PR_BODY_CHECK_FORK' in os.environ:
+        answer = os.environ['PR_BODY_CHECK_FORK']
+    else:
+        answer = output(['gh', 'api', f'repos/{owner}/{name}', '--jq', '.fork'], remaining())
     return {'true': True, 'false': False}.get(answer)
 
 
@@ -147,35 +155,68 @@ def repository(value):
 
 
 def named(command, body):
-    """The repositories the line names outside the body, and GH_REPO from the environment;
-    None for each that cannot be read, an empty one included."""
+    """The repository-like values (with a slash) the line names outside the body, and GH_REPO
+    from the environment; None for each that names no github.com repository."""
     text = command.replace(body, ' ') if body else command
     values = [found.group(1) for found in NAMED.finditer(text)]
     values += [found.group(0) for found in PULL_URL.finditer(text)]
     values += [os.environ['GH_REPO']] if os.environ.get('GH_REPO') else []
-    return [repository(value) for value in values]
+    return [repository(value) for value in values if '/' in value]
 
 
 def remotes(cwd):
-    """The repositories of the clone's github.com remotes and defaults, origin's first."""
-    found = []
-    for line in git(cwd, 'config', '--get-regexp', r'^remote\..*\.(url|pushurl|gh-resolved)$').splitlines():
+    """[(name, repository)] for the clone's github.com remotes, a push URL under "<name> push",
+    and a default `gh repo set-default` chose first under "default", read within a quarter of
+    the lookup time."""
+    text = output(['git', '-C', cwd, 'config', '--get-regexp', r'^remote\..*\.(url|pushurl|gh-resolved)$'],
+                  min(remaining(), LOOKUP_SECONDS / 4)) or ''
+    found, defaults = [], []
+    for line in text.splitlines():
         key, _, value = line.partition(' ')
-        if key.endswith('.gh-resolved') and value != 'base' or 'github.com' in value.lower():
-            found.insert(0, repository(value)) if key == 'remote.origin.url' else found.append(repository(value))
-    return found
+        name, _, field = key[len('remote.'):].rpartition('.')
+        if field == 'gh-resolved':
+            defaults.append((name, value))
+        elif 'github.com' in value.lower():
+            found.append((name if field == 'url' else name + ' push', repository(value)))
+    urls = dict(found)
+    return [('default', urls.get(name) if value == 'base' else repository(value)) for name, value in defaults] + found
 
 
-def small(command, body, cwd, template):
-    """Whether the call goes to a repository the user owns that is not a fork, as far as the
-    line, the remotes and the fork lookup tell."""
+def destination(args, before, found):
+    """The repository gh sends the call to, read from its words as gh reads them, or None."""
+    for i, arg in enumerate(args):
+        if PULL_URL.fullmatch(arg):
+            return repository(arg)
+    for i, arg in enumerate(args):
+        if arg in ('-R', '--repo'):
+            return repository(args[i + 1]) if i + 1 < len(args) else None
+        if arg.startswith(('--repo=', '-R')):
+            return repository(arg[len('--repo='):] if arg.startswith('--') else arg[2:].removeprefix('='))
+    if 'GH_REPO' in before or os.environ.get('GH_REPO'):
+        return repository(before.get('GH_REPO', os.environ.get('GH_REPO')))
+    remote = dict(found)
+    return next((remote[name] for name in ('default', 'upstream', 'github', 'origin') if name in remote), None)
+
+
+def small(call, command, body, cwd, template):
+    """Whether the small-scale rules apply: see the module's docstring."""
+    _, args, before = call
     start_clock()
-    user = login()
-    repositories = named(command, body) or remotes(cwd)
-    if not user or not repositories or any(r is None or r[0].lower() != user.lower() for r in repositories):
+    found = remotes(cwd)
+    user = (login() or '').lower()
+    to = destination(args, before, found)
+
+    def mine(r):
+        return bool(user) and r is not None and r[0].lower() == user
+
+    named_owner = option(args, '-R', '--repo')
+    earlier = repository(named_owner) if named_owner is not None else dict(found).get('upstream', dict(found).get('origin'))
+    everything = all(mine(r) for r in named(command, body) + [r for _, r in found])
+    earlier_rule = template is None and mine(earlier)
+    if not mine(to) or not (everything or earlier_rule):
         return False
-    fork = is_fork(*repositories[0])
-    return fork is False or fork is None and template is None
+    fork = is_fork(*to)
+    return fork is False and (everything or earlier_rule) or fork is None and earlier_rule
 
 
 def template_of(cwd):
@@ -308,7 +349,7 @@ def verdict(payload):
         call = gh_pr_call(command)
         if call is None:
             return None
-        subcommand, args = call
+        subcommand, args, _ = call
         body = body_of(args, cwd)
     except (ValueError, OSError) as error:
         return note(f'the body could not be read ({error}), so its links, line breaks and headings were not checked; '
@@ -322,7 +363,7 @@ def verdict(payload):
         small_rules.append(f'the first body is {len(body.strip())} characters; on a small repository open the draft '
                            f'with at most {FIRST_BODY_LIMIT} (the one thing the diff cannot say, or the issue it closes), '
                            'then put the full body in with gh pr edit --body-file')
-    if small_rules and small(command, body, cwd, template):
+    if small_rules and small(call, command, body, cwd, template):
         found.extend(small_rules)
     elif small_rules and not found:
         return note('the receiving repository is not known to be the user\'s own and not a fork; on a small '
