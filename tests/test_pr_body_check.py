@@ -933,7 +933,9 @@ def test_a_value_the_hook_cannot_split_keeps_the_refusal_owed_to_another_call(tm
 
 
 @pytest.mark.parametrize('url', ['https://github.com/other/proj/pul%6C/3', 'https://github.com/other/proj/pull/%33',
-                                 'https://github.com/other%2Fproj/pull/3', 'https://github.com/other/proj/pull%2F3'])
+                                 'https://github.com/other%2Fproj/pull/3', 'https://github.com/other/proj/pull%2F3',
+                                 'https://a%2Fb@github.com/other/proj/pull/3', 'https://a%20b@github.com/other/proj/pull/3',
+                                 'https://github.com%2Fme%2Fproj%2Fpull%2F1@github.com/other/proj/pull/3'])
 def test_a_pull_request_url_is_read_after_its_path_is_decoded(tmp_path, url):
     r = someone_elses_target(tmp_path)
     assert decision(run(f'gh pr edit {url} --body-file body.md', r)) != 'deny'
