@@ -35,7 +35,7 @@ HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 LIST_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
-NAMED = re.compile(r"""(?:^|(?<=\s))(?:--repo(?:=|\s+)|-[A-Za-z]*R=?\s*|GH_REPO=)['"]?([^\s'"]*)""")
+NAMED = re.compile(r"""(?<![\w-])(?:--repo|-[A-Za-z]*R|GH_REPO)['"]?(?:=|\s+)?['"]?([^\s'"]*)""")
 PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+""", re.I)
 GITHUB_HOSTS = ('github.com', 'www.github.com', 'ssh.github.com')
 _started = [0.0]
@@ -87,7 +87,10 @@ def body_of(args, cwd):
 
 
 def git(cwd, *args):
-    proc = subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, timeout=10)
+    try:
+        proc = subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ''
     return proc.stdout.strip() if proc.returncode == 0 else ''
 
 
@@ -145,12 +148,12 @@ def repository(value):
 
 def named(command, body):
     """The repositories the line names outside the body, and GH_REPO from the environment;
-    None for each that cannot be read."""
+    None for each that cannot be read, an empty one included."""
     text = command.replace(body, ' ') if body else command
     values = [found.group(1) for found in NAMED.finditer(text)]
     values += [found.group(0) for found in PULL_URL.finditer(text)]
-    values.append(os.environ.get('GH_REPO', ''))
-    return [repository(value) for value in values if value]
+    values += [os.environ['GH_REPO']] if os.environ.get('GH_REPO') else []
+    return [repository(value) for value in values]
 
 
 def remotes(cwd):
