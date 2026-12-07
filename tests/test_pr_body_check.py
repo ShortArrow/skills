@@ -633,6 +633,9 @@ EXCEPTIONS = {
     'an upstream remote with an upper-case host points at someone else\'s repository': (
         'gh reads the host without regard to case and takes upstream; the default branch matched github.com only in lower case',
         {'upstream': 'https://GitHub.com/other/proj.git'}, {}, '', '', None, 'false'),
+    'GH_REPO on the line names someone else\'s repository on a github.com subdomain': (
+        'gh reads a host ending in .github.com as github.com; the default branch never read GH_REPO',
+        {}, {}, 'GH_REPO=api.github.com/other/proj ', '', None, 'false'),
     'an untold line with -R joined to someone else\'s repository': (
         'the untold path reads -R as gh does, so the joined value names other/proj',
         {}, {}, 'cd . && ', '-Rother/proj', None, 'false'),
@@ -825,6 +828,20 @@ def test_a_body_gh_never_sends_is_not_refused(tmp_path, name):
     if origin:
         subprocess.run(['git', '-C', str(r), 'remote', 'set-url', 'origin', origin[0]], check=True)
     assert decision(run(command, r)) != 'deny'
+
+
+NAMED_AS_GH_READS = ['https://github.com/other/proj#@github.com/me/proj',
+                     'https://github.com/other/proj?u=@github.com/me/proj',
+                     'https://github.com//other/proj', 'api.github.com/other/proj',
+                     'git@api.github.com:other/proj.git']
+
+
+@pytest.mark.parametrize('value', NAMED_AS_GH_READS)
+@pytest.mark.parametrize('form', ["GH_REPO='{}' gh pr {}", "gh pr {1} -R '{0}'"])
+def test_a_repository_is_read_from_its_value_as_gh_reads_it(tmp_path, value, form):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(form.format(value, f"create --title t --body '{LONG}'"), r)) != 'deny'
+    assert decision(run(form.format(value, 'edit 12 --body-file body.md'), r)) != 'deny'
 
 
 def test_an_empty_repo_flag_gives_way_to_gh_repo(tmp_path):
