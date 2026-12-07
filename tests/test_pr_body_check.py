@@ -159,6 +159,13 @@ def test_the_two_lookups_together_stay_within_one_time_limit(monkeypatch):
 
 # --- what the hook cannot read -----------------------------------------------
 
+@pytest.mark.parametrize('prefix, words', [('', '"-R" other/proj'), ('', "-R ''"), ('true;GH_REPO=other/proj ', '')])
+def test_a_repository_word_the_hook_cannot_read_leaves_the_small_rules_as_context(tmp_path, prefix, words):
+    r = repo(tmp_path, url='https://github.com/me/proj.git', template=TEMPLATE)
+    out = run(f"{prefix}gh pr create {words} --title t --body '{LONG}'", r)
+    assert decision(out) is None and '120' in context(out)
+
+
 def test_a_body_built_by_the_shell_gets_context_not_a_refusal(tmp_path):
     r = repo(tmp_path)
     command = "gh pr create --title t --body \"$(cat <<'EOF'\nSee https://github.com/me/tool/blob/main/a.py\nEOF\n)\""
