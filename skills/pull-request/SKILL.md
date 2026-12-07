@@ -72,26 +72,28 @@ and everything below this section is the rule for that scale.
 Applying the large-project coverage here produces the padded body the moments table refuses.
 
 On Claude Code a hook tells the small scale from what a machine can read before the command runs:
-every repository the call can go to is the signed-in `gh` user's own,
+the repository `gh` sends to is the signed-in `gh` user's own,
 and GitHub records it as not a fork,
 since a pull request from a fork's clone is usually meant for its parent.
-Those repositories are the ones the command line names after `-R`,
-`--repo` or `GH_REPO=`, or in a pull request URL,
-with `GH_REPO` from the environment; where the line names none,
-they are the clone's `github.com` remotes and the defaults `gh repo set-default` chose.
-The hook reads these as text and does not parse the shell,
-so a word it cannot read leaves the scale untold.
+The hook reads that repository from the `gh` call's own words in the order `gh` reads them:
+a pull request URL, `-R` or `--repo`, `GH_REPO`,
+the default `gh repo set-default` chose,
+then the remotes named `upstream`, `github` and `origin`.
 On the small scale a first body over 120 characters is refused,
 with a template or without one.
 Where the clone's template has headings, three more are refused:
 a heading the template does not have,
 more than one paragraph before the first heading or in a body with none,
 and a heading with nothing under it.
-A list or a code block continues the paragraph before it,
+Where the clone has a template,
+a refusal also needs every repository named anywhere on the command line,
+and every `github.com` remote, to be the user's.
+Within the template's sections,
+a list or a code block continues the paragraph before it,
 and a comment line left from the template is not a paragraph,
 so a body of one paragraph may drop every heading and still passes.
 When GitHub cannot be asked whether the repository is a fork,
-a clone without a template whose repositories are all the user's is still small.
+a clone without a template is still small.
 Anywhere else, and when the user or the body itself cannot be read,
 the hook gives what the small scale would refuse as context and refuses nothing;
 the scale is then the writer's call,
