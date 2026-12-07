@@ -441,7 +441,7 @@ def repository(text):
     path percent-decoded. The path, trimmed of slashes, holds exactly
     the owner and the name, the name without .git."""
     value = text.strip()
-    if value.startswith('git@') and '://' not in value:
+    if value.startswith('git@'):
         value = 'ssh://' + value.replace(':', '/', 1)
     if '://' in value:
         rest = value.split('://', 1)[1].split('#', 1)[0].split('?', 1)[0]
@@ -564,17 +564,28 @@ def template_of(cwd):
         for candidate in (path, path.upper(), path.replace('pull_request_template', 'PULL_REQUEST_TEMPLATE')):
             full = os.path.join(cwd, candidate)
             if os.path.isfile(full):
-                with open(full, encoding='utf-8', errors='replace') as handle:
-                    texts.append(handle.read())
+                texts.append(readable(full))
                 break
     for folder in TEMPLATE_DIRS:
         full = os.path.join(cwd, folder)
         if os.path.isdir(full):
-            for name in sorted(os.listdir(full)):
-                if os.path.isfile(os.path.join(full, name)):
-                    with open(os.path.join(full, name), encoding='utf-8', errors='replace') as handle:
-                        texts.append(handle.read())
+            try:
+                names = sorted(os.listdir(full))
+            except OSError:
+                names = []
+            texts.extend(readable(os.path.join(full, name)) for name in names
+                         if os.path.isfile(os.path.join(full, name)))
     return '\n'.join(texts) if texts else None
+
+
+def readable(path):
+    """The text of a template file, or '' when it cannot be read; a template that cannot be read
+    still marks the clone as one with a template."""
+    try:
+        with open(path, encoding='utf-8', errors='replace') as handle:
+            return handle.read()
+    except OSError:
+        return ''
 
 
 def scale(owner, login, template):
@@ -730,7 +741,8 @@ def note(text):
 
 def verdict(payload):
     """The hook's output for the whole command: the first refusal among its gh pr calls,
-    else the first note, else None."""
+    else the first note, else None. Calls are judged in order and judging stops at the first
+    refusal, so a slow read in a later call cannot hold back a refusal already found."""
     tool_input = payload.get('tool_input')
     command = tool_input.get('command') if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
@@ -741,9 +753,13 @@ def verdict(payload):
     except ValueError as error:
         return note(f'the body could not be read ({error}), so its links, line breaks and headings were not checked; '
                     'write it to a file and pass it with --body-file.')
-    outputs = [output for output in (judged_safely(*call, cwd) for call in calls) if output]
-    refusals = [output for output in outputs if output['hookSpecificOutput'].get('permissionDecision') == 'deny']
-    return (refusals or outputs or [None])[0]
+    first = None
+    for call in calls:
+        output = judged_safely(*call, cwd)
+        if output and output['hookSpecificOutput'].get('permissionDecision') == 'deny':
+            return output
+        first = first or output
+    return first
 
 
 def judged_safely(subcommand, args, variables, cwd):
