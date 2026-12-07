@@ -546,6 +546,8 @@ UNTOLD = {
     'after a brace expansion that hides an option': (
         'git fetch {"--upload-pack=git remote add upstream x ;:",.} ; ', ''),
     'after git log whose -m is a switch': ("git log -m -1 -m --output=.git/config && ", ''),
+    'in a loop whose partly quoted done is a command': ("for i in 1 2; do do''ne; ", '; cd ../theirs; done'),
+    'after git stash list whose -m is a switch': ('git stash list -m --output=.git/config && ', ''),
     'after a name reference': ('declare -n r=GIT_DIR; export r=../theirs/.git; ', ''),
     'with GH_REPO in lower case': ('gh_repo=other/proj ', ''),
     'after an alias': ("shopt -s expand_aliases; alias gh='GH_REPO=other/proj gh'\n", ''),
@@ -823,6 +825,19 @@ def test_a_body_gh_never_sends_is_not_refused(tmp_path, name):
     if origin:
         subprocess.run(['git', '-C', str(r), 'remote', 'set-url', 'origin', origin[0]], check=True)
     assert decision(run(command, r)) != 'deny'
+
+
+def test_an_empty_repo_flag_gives_way_to_gh_repo(tmp_path):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(f"GH_REPO=other/proj gh pr create --repo= --title t --body '{LONG}'", r)) != 'deny'
+    assert decision(run('GH_REPO=other/proj gh pr edit 12 --repo= --body-file body.md', r)) != 'deny'
+
+
+def test_a_switch_joined_to_its_value_takes_no_further_argument(tmp_path):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(f"gh pr create -d=t -R other/proj --title t --body '{LONG}'", r)) != 'deny'
+    plain = clone_of(tmp_path / 'plain', 'own without a template')
+    assert decision(run(f"gh pr create --title t -d=t --body '{LONG}'", plain)) == 'deny'
 
 
 @pytest.mark.parametrize('flag', ['{-R,other/proj}', '{--repo,other/proj}'])
