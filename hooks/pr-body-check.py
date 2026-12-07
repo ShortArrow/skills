@@ -75,10 +75,15 @@ BASH_BUILTINS = ('.', ':', '[', 'alias', 'bg', 'bind', 'break', 'builtin', 'call
                  'jobs', 'kill', 'let', 'local', 'logout', 'mapfile', 'popd', 'printf', 'pushd', 'pwd', 'read',
                  'readarray', 'readonly', 'return', 'set', 'shift', 'shopt', 'source', 'suspend', 'test',
                  'times', 'trap', 'true', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'unset', 'wait')
-HARMLESS_BUILTINS = (':', '[', 'bg', 'bind', 'break', 'caller', 'compgen', 'complete', 'compopt', 'continue',
-                     'dirs', 'disown', 'echo', 'exit', 'false', 'fg', 'help', 'jobs', 'kill', 'logout', 'pwd',
-                     'return', 'shift', 'suspend', 'test', 'times', 'true', 'type', 'ulimit', 'umask', 'wait')
-CONFIGURING_WORDS = {'gh': ('set-default', 'auth', 'config', 'alias'), 'git': ('remote', 'config')}
+HARMLESS_BUILTINS = (':', '[', 'bg', 'break', 'caller', 'continue', 'dirs', 'disown', 'echo', 'exit', 'false',
+                     'fg', 'help', 'kill', 'logout', 'pwd', 'return', 'shift', 'suspend', 'test', 'times', 'true',
+                     'type', 'ulimit', 'umask', 'wait')
+HARMLESS_SUBCOMMANDS = {
+    'git': ('add', 'commit', 'push', 'pull', 'fetch', 'diff', 'status', 'log', 'show', 'restore', 'switch',
+            'checkout', 'stash', 'rm', 'mv', 'reset', 'branch', 'tag', 'merge', 'blame', 'grep'),
+    'gh': ('pr', 'issue', 'run', 'workflow', 'release', 'search', 'browse', 'status', 'api'),
+}
+HARMLESS_PROGRAMS = ('ls', 'cat', 'head', 'tail', 'grep', 'wc', 'sort', 'uniq', 'diff', 'date', 'sleep')
 HARMLESS_VARIABLES = ('GH_PAGER', 'GH_EDITOR', 'GH_BROWSER', 'GH_DEBUG', 'GH_PROMPT_DISABLED',
                       'GH_NO_UPDATE_NOTIFIER', 'GH_SPINNER_DISABLED', 'GIT_EDITOR', 'GIT_PAGER',
                       'GIT_TERMINAL_PROMPT')
@@ -181,22 +186,29 @@ def recognised_commands(command):
 def moves(assignments, words):
     """Whether a simple command run before gh may change which repository gh reads.
 
-    It does when it only assigns a variable that redirects, when it is a bash builtin that
-    is not in HARMLESS_BUILTINS (cd, source, eval, export, set, alias, trap and the rest can
-    each move the directory, the environment or what `gh` names), or when it is gh or git
-    rewriting a default, a remote, the configuration or the account. Another program runs
-    in its own process and moves nothing; assignments before it are its alone."""
+    Nothing moves only where the hook can vouch for it: a command that assigns no
+    redirecting variable, a bash builtin in HARMLESS_BUILTINS, a `for` loop over a variable
+    that does not redirect, a program in HARMLESS_PROGRAMS, or git or gh with a subcommand in
+    HARMLESS_SUBCOMMANDS written straight after it. Everything else may move the directory,
+    the environment, the remotes or the account (cd, export, jobs -x, env, xargs, sed on the
+    git configuration, git -c with an alias), so it moves. Assignments before a command are
+    that command's alone."""
     if not words:
         return any(map(redirecting, assignments))
     if words[0] in BASH_BUILTINS:
         return words[0] not in HARMLESS_BUILTINS
-    return any(word in CONFIGURING_WORDS.get(words[0], ()) for word in words[1:])
+    if words[0] == 'for':
+        return len(words) < 2 or redirecting(words[1].upper())
+    if words[0] in HARMLESS_SUBCOMMANDS:
+        return words[1:2] == [] or words[1] not in HARMLESS_SUBCOMMANDS[words[0]]
+    return words[0] not in HARMLESS_PROGRAMS
 
 
-def whole_line_call(command):
-    """(subcommand, arguments) of the first `gh pr create|edit` read the default branch's way:
+def whole_line_calls(command):
+    """[(subcommand, arguments)] of every `gh pr create|edit` read the default branch's way:
     the whole line split as one, gh found anywhere, its arguments up to the next separator."""
     tokens = shlex.split(command)
+    calls = []
     for i in range(len(tokens) - 2):
         if tokens[i] == 'gh' and tokens[i + 1] == 'pr' and tokens[i + 2] in ('create', 'edit'):
             rest = []
@@ -204,32 +216,32 @@ def whole_line_call(command):
                 if token in SEPARATORS:
                     break
                 rest.append(token)
-            return tokens[i + 2], rest
-    return None
+            calls.append((tokens[i + 2], rest))
+    return calls
 
 
-def gh_pr_call(command):
-    """(subcommand, arguments, variables) of the first `gh pr create|edit` in command, or None.
+def gh_pr_calls(command):
+    """[(subcommand, arguments, variables)] of every `gh pr create|edit` in command.
 
     variables holds the assignments of gh's own simple command, and is None where the
     receiving repository is untold: the line is not one recognised_commands reads, gh is not
     the command word of its simple command, gh's assignments set a redirecting variable other
     than GH_REPO, or an earlier simple command moves (see moves). An untold call is read the
-    default branch's way (whole_line_call).
+    default branch's way (whole_line_calls).
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
-        return None
+        return []
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
     commands = recognised_commands(command)
+    calls = []
     for index, (assignments, words) in enumerate(commands or []):
         if words[:2] == ['gh', 'pr'] and words[2:3] in (['create'], ['edit']):
             told = (not any(redirecting(name) and name != 'GH_REPO' for name in assignments)
                     and not any(moves(*earlier) for earlier in commands[:index]))
-            return words[2], words[3:], assignments if told else None
-    call = whole_line_call(command)
-    return (*call, None) if call else None
+            calls.append((words[2], words[3:], assignments if told else None))
+    return calls or [(*call, None) for call in whole_line_calls(command)]
 
 
 def read_flags(args):
@@ -573,13 +585,23 @@ def note(text):
 
 
 def verdict(payload):
+    """The hook's output for the whole command: the first refusal among its gh pr calls,
+    else the first note, else None."""
     command = (payload.get('tool_input') or {}).get('command') or ''
     cwd = payload.get('cwd') or os.getcwd()
     try:
-        call = gh_pr_call(command)
-        if call is None:
-            return None
-        subcommand, args, variables = call
+        calls = gh_pr_calls(command)
+    except ValueError as error:
+        return note(f'the body could not be read ({error}), so its links, line breaks and headings were not checked; '
+                    'write it to a file and pass it with --body-file.')
+    outputs = [output for output in (judged(*call, cwd) for call in calls) if output]
+    refusals = [output for output in outputs if output['hookSpecificOutput'].get('permissionDecision') == 'deny']
+    return (refusals or outputs or [None])[0]
+
+
+def judged(subcommand, args, variables, cwd):
+    """The hook's output for one gh pr call, or None."""
+    try:
         body = body_of(args, cwd)
     except (ValueError, OSError) as error:
         return note(f'the body could not be read ({error}), so its links, line breaks and headings were not checked; '
