@@ -481,16 +481,10 @@ TOLD = {
     'in a for loop': ('for i in 1; do ', '; done'),
     'on the line after git add': ('git add .\n', ''),
     'after a word with a hash in it': ('git commit -m fix#12 && ', ''),
-    'on the line after a comment': ('git add . # stage all\n', ''),
-    'after a redirection': ('2>/dev/null ', ''),
-    'after set': ('set -euo pipefail && ', ''),
-    'after unset of another variable': ('unset FOO; ', ''),
-    'after declare of another variable': ('declare -i n=1; ', ''),
     'after a git variable given to another command': ('GIT_EDITOR=true git commit --amend && ', ''),
     'with a pager variable': ('GH_PAGER=cat ', ''),
-    'under command': ('command ', ''),
     'under time': ('time -p ', ''),
-    'under exec': ('exec ', ''),
+    'after a harmless builtin': ('test -d .git && ', ''),
 }
 UNTOLD = {
     'after cd': ('cd ../theirs && ', ''),
@@ -511,6 +505,28 @@ UNTOLD = {
     'after unset GH_REPO': ('unset GH_REPO; ', ''),
     'after declare of GIT_DIR': ('declare -x GIT_DIR=../theirs/.git; ', ''),
     'with HOME': ('HOME=../theirs ', ''),
+    'on the line after a comment': ('git add . # stage all\n', ''),
+    'after a redirection': ('2>/dev/null ', ''),
+    'after set': ('set -euo pipefail && ', ''),
+    'after unset of another variable': ('unset FOO; ', ''),
+    'after declare of another variable': ('declare -i n=1; ', ''),
+    'under command': ('command ', ''),
+    'under exec': ('exec ', ''),
+    'under exec with a name': ('exec -a name ', ''),
+    'under timeout': ('timeout 60 ', ''),
+    'with an appending assignment': ('FOO+=1 ', ''),
+    'with a git trace variable': ('GIT_TRACE=1 ', ''),
+    'after an escaped space before a hash': ('echo a\\ #x; cd ../theirs\n', ''),
+    'after ANSI-C quoting': ("git commit -m $'it\\'s' && cd ../theirs && git commit -m $'it\\'s' && ", ''),
+    'after a separator glued to a redirection': ('true;>/dev/null cd ../theirs; ', ''),
+    'after a redirection to a named descriptor': ('{fd}>/dev/null cd ../theirs && ', ''),
+    'after command -p cd': ('command -p cd ../theirs && ', ''),
+    'after a command named by a variable': ('c=cd; $c ../theirs && ', ''),
+    'after a trap': ("trap 'cd ../theirs' DEBUG; ", ''),
+    'after a name reference': ('declare -n r=GIT_DIR; export r=../theirs/.git; ', ''),
+    'with GH_REPO in lower case': ('gh_repo=other/proj ', ''),
+    'after an alias': ("shopt -s expand_aliases; alias gh='GH_REPO=other/proj gh'\n", ''),
+    'in a subshell': ('(cd sub && make) && ', ''),
 }
 KINDS = {
     'own': ('https://github.com/me/proj.git', 'me', 'false', True),
@@ -525,6 +541,7 @@ CALLS = {
 }
 REFUSED_ON_OWN = {('own', 'long first body'), ('own', 'heading the template lacks'),
                   ('own without a template', 'long first body')}
+REFUSED_WHEN_UNTOLD = {('own without a template', 'long first body')}
 ROWS = [(shape, kind, call) for shape in [*TOLD, *UNTOLD] for kind in KINDS for call in CALLS]
 
 
@@ -543,7 +560,7 @@ def test_every_shape_on_every_kind_of_repository(tmp_path, shape, kind, call):
     prefix, suffix = {**TOLD, **UNTOLD}[shape]
     _, user, fork, _ = KINDS[kind]
     out = run(prefix + CALLS[call] + suffix, clone_of(tmp_path, kind), user=user, fork=fork)
-    if shape in TOLD and (kind, call) in REFUSED_ON_OWN:
+    if (kind, call) in REFUSED_ON_OWN and (shape in TOLD or (kind, call) in REFUSED_WHEN_UNTOLD):
         assert decision(out) == 'deny'
     else:
         assert decision(out) is None
@@ -617,6 +634,24 @@ def test_a_remote_with_a_port_is_read_as_its_repository(tmp_path, url):
     add_remote(r, 'upstream', url)
     assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) is None
     assert decision(run('gh pr edit 12 --body-file body.md', r)) is None
+
+
+def test_a_quoted_operator_in_an_argument_keeps_the_rest_of_the_call(tmp_path):
+    r = clone_of(tmp_path, 'own without a template')
+    assert decision(run(f"gh pr create --title '>' --body '{LONG}'", r)) == 'deny'
+
+
+def test_every_bash_builtin_is_classified():
+    import shutil
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    found = subprocess.run([bash, '-c', 'compgen -b'], capture_output=True, text=True, check=True).stdout.split()
+    spec = importlib.util.spec_from_file_location('hook', HOOK)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    assert set(found) <= set(hook.BASH_BUILTINS)
+    assert set(hook.HARMLESS_BUILTINS) <= set(hook.BASH_BUILTINS)
 
 
 def test_a_default_on_a_remote_of_another_host_is_untold(tmp_path):
