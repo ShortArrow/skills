@@ -495,12 +495,16 @@ def receiving(subcommand, args, cwd, variables):
     origin remotes, their names matched without regard to case, which gh takes without a
     terminal, and named is False. None where the command moves or sets GH_REPO before gh
     (variables is None), where there are two defaults or one on another host's remote, or
-    where no remote is on github.com. A None is judged by the default branch's rule."""
+    where no remote is on github.com, and where an edit names a web address that does not split
+    as a pull request URL. A None is judged by the default branch's rule."""
     if variables is None:
         return None
-    found = pull_request(positional(args) or '') if subcommand == 'edit' else None
+    pull = (positional(args) or '') if subcommand == 'edit' else ''
+    found = pull_request(pull)
     if found:
         return (found[1], found[2], True) if found[0] in GITHUB_HOSTS else None
+    if re.match(r'https?:', pull, re.I):
+        return None
     named = option(args, '--repo', '-R')
     if not named:
         named = variables['GH_REPO'] if 'GH_REPO' in variables else os.environ.get('GH_REPO')
