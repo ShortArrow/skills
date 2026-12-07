@@ -153,6 +153,30 @@ def continuations_only(command):
     return True
 
 
+QUOTED_RESERVED = re.compile(r"""(['"])(?:%s)\1""" % '|'.join(re.escape(w) for w in (*RESERVED, 'for', 'in', 'case', 'esac')))
+
+
+def expands(command):
+    """Whether bash would expand or reread a word the hook reads as it stands: a brace, a
+    glob or a tilde outside quotes (a lone { or } excepted), or a reserved word in quotes,
+    which bash runs as a command where the hook would close a compound command."""
+    if QUOTED_RESERVED.search(command):
+        return True
+    quote = None
+    for at, char in enumerate(command):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in '"\'':
+            quote = char
+        elif char in '*?[]~':
+            return True
+        elif char in '{}':
+            before, after = command[at - 1:at] if at else ' ', command[at + 1:at + 2] or ' '
+            if not (before in ' \t\n;&|' and after in ' \t\n;&|'):
+                return True
+    return False
+
+
 def recognised_commands(command):
     """The simple commands of command, each as (assignments, words), or None where the line
     holds a form the hook does not model.
@@ -163,7 +187,7 @@ def recognised_commands(command):
     comment, a redirection, a subshell, a background &, a quoted word made only of operator
     characters, an assignment in a form the shell spells otherwise, or a variable gh reads
     written in another case) makes the line unrecognised."""
-    if '\r' in command or not continuations_only(command):
+    if '\r' in command or not continuations_only(command) or expands(command):
         return None
     text = command.replace('\\\n', '')
     if any(char in text for char in '$\\`') or comments_removed(text) != text:
@@ -226,15 +250,15 @@ def moves(assignments, words):
     if words[0] == 'for':
         return len(words) < 2 or redirecting(words[1].upper())
     if words[0] == 'git':
-        return words[1:2] == [] or words[1] not in HARMLESS_GIT or not harmless_git_options(words[2:])
+        return words[1:2] == [] or words[1] not in HARMLESS_GIT or not harmless_git_options(words[1], words[2:])
     if words[0] == 'gh':
         return words[1:2] == [] or words[2:3] == [] or words[2] not in HARMLESS_GH.get(words[1], ())
     return words[0] not in HARMLESS_PROGRAMS or any(word.startswith('-') for word in words[1:])
 
 
-def harmless_git_options(words):
+def harmless_git_options(subcommand, words):
     """Whether every option in a git subcommand's words is in HARMLESS_GIT_OPTIONS; the word
-    after -m is its message."""
+    after -m is a message only for the subcommands where -m takes one."""
     after_message = False
     for word in words:
         if after_message:
@@ -242,7 +266,7 @@ def harmless_git_options(words):
         elif word.startswith('-'):
             if word not in HARMLESS_GIT_OPTIONS:
                 return False
-            after_message = word in ('-m', '-am')
+            after_message = word in ('-m', '-am') and subcommand in ('commit', 'tag', 'merge', 'stash')
     return True
 
 
