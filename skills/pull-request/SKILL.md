@@ -101,12 +101,15 @@ with a terminal and no default,
 it takes the one repository the remotes and their parents make,
 and stops to ask for a default when they make more than one.
 The hook does not tell the receiving repository where `gh` may read another one than it would:
-anything but assignments before `gh` in its part of the command,
-`GH_HOST`, `GIT_DIR` or `GIT_WORK_TREE` set there,
-an earlier part that changes directory, opens a subshell,
-sources a file, exports, declares or unsets variables,
-or names `GH_REPO`, `GH_HOST`, `GIT_DIR` or `GIT_WORK_TREE`,
-or two defaults.
+`gh` run under another command such as `env` or `nice`, `GH_HOST`,
+`GIT_DIR` or `GIT_WORK_TREE` assigned for it,
+an earlier command that is `cd`, `pushd`, `popd`, `source`, `.`,
+`export`, `declare`, `typeset`, `set` or `unset`,
+or that assigns one of those variables or `GH_REPO`,
+a host other than github.com, or two defaults.
+Only the word in command position is read,
+so a word in an argument or in quoted text, such as a commit message,
+changes nothing.
 A repository of the user's own found among those remotes counts as owned only when GitHub says it is not a fork,
 since a pull request from a fork's clone is usually meant for its parent,
 someone else's repository.

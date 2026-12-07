@@ -14,10 +14,11 @@ The receiving repository is the one a pull request URL given to `gh pr edit` nam
 upstream, github and origin remotes. gh without a terminal takes that remote; with one and
 no default, it takes the one repository the remotes and their parents make, and stops to
 ask for a default when they make more than one. The receiving repository is not told where
-gh may read another one than the hook would: anything but assignments before gh in its part
-of the command, GH_HOST, GIT_DIR or GIT_WORK_TREE set there, an earlier part that changes
-directory, opens a subshell, sources a file, exports, declares or unsets variables, or names
-GH_REPO, GH_HOST, GIT_DIR or GIT_WORK_TREE, or two defaults. A
+gh may read another one than the hook would: gh run under another command, GH_HOST, GIT_DIR
+or GIT_WORK_TREE assigned for it, an earlier simple command that is cd, pushd, popd, source,
+., export, declare, typeset, set or unset or that assigns one of those variables or GH_REPO,
+a host other than github.com, or two defaults. Only the command position of each simple
+command is read, never its arguments or quoted text. A
 repository of the user's own found among those remotes counts as theirs only when GitHub
 says it is not a fork, since a pull request from a fork's clone is usually meant for its
 parent, someone else's repository. The template is the clone's, and there is none when the
@@ -58,61 +59,73 @@ VERIFIED = re.compile(r'^#{1,6}\s*(.*\b(?:verified|verification|confirmed)\b.*|.
 HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
-REMOTE = re.compile(r'github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$')
-PULL_URL = re.compile(r'^https?://(?:www\.)?github\.com/([^/\s]+)/([^/\s]+)/pull/\d+', re.I)
+REMOTE = re.compile(r'(?:^|//|@)(?:www\.)?github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$', re.I)
+PULL_URL = re.compile(r'^https?://([^/\s]+)/([^/\s]+)/([^/\s]+)/pull/\d+', re.I)
+GITHUB_HOSTS = ('github.com', 'www.github.com')
 VALUE_LETTERS = 'aBbFHlmprRTt'
 LONG_SWITCHES = ('--draft', '--dry-run', '--editor', '--fill', '--fill-first', '--fill-verbose',
                  '--no-maintainer-edit', '--web', '--remove-milestone', '--help')
 ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$', re.S)
-SEPARATORS = ('&&', '||', ';', '|')
-REDIRECTING = ('cd', 'pushd', 'popd', 'export', 'source', '.', 'set', 'declare', 'typeset', 'env', 'unset')
+OPERATOR = re.compile(r'^[();<>|&]+$')
+MOVING_COMMANDS = ('cd', 'pushd', 'popd', 'source', '.', 'export', 'declare', 'typeset', 'set', 'unset')
 REDIRECTING_VARIABLES = ('GH_REPO', 'GH_HOST', 'GIT_DIR', 'GIT_WORK_TREE')
+
+
+def simple_commands(command):
+    """The simple commands of a shell command line, each as (assignments, words).
+
+    The line is split into words as the shell splits it, with quoted text kept as one word,
+    and cut at the operators (`&&`, `||`, `;`, `|`, `(`, `)`, redirections). The leading
+    NAME=value words of each simple command are its assignments; the rest are its words, the
+    first of which is the command."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    found, current = [], []
+    for token in lexer:
+        if OPERATOR.match(token):
+            found.append(current)
+            current = []
+        else:
+            current.append(token)
+    found.append(current)
+    commands = []
+    for words in found:
+        at = 0
+        while at < len(words) and ASSIGNMENT.match(words[at]):
+            at += 1
+        assignments = dict(ASSIGNMENT.match(w).groups() for w in words[:at])
+        commands.append((assignments, words[at:]))
+    return commands
 
 
 def gh_pr_call(command):
     """(subcommand, arguments, variables) of the first `gh pr create|edit` in command, or None.
 
-    variables holds the NAME=value assignments written just before `gh`. It is None where gh
-    may read another repository than the hook would: something other than assignments
-    stands before `gh` in its own part of the command, an assignment sets GH_HOST, GIT_DIR
-    or GIT_WORK_TREE, or an earlier part changes the directory, opens a subshell, sources a
-    file, exports, declares or unsets variables, or names GH_REPO or one of those variables.
+    variables holds the assignments of gh's own simple command. It is None where gh may read
+    another repository than the hook would: gh runs under another command (`env`, `nice`),
+    its assignments set GH_HOST, GIT_DIR or GIT_WORK_TREE, or an earlier simple command moves
+    the directory or the environment (cd, pushd, popd, source, ., export, declare, typeset,
+    set, unset) or assigns one of GH_REPO, GH_HOST, GIT_DIR and GIT_WORK_TREE. Only the
+    command position is read, so a word in an argument or in quoted text changes nothing.
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
         return None
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
-    tokens = shlex.split(command)
-    for i in range(len(tokens) - 2):
-        if tokens[i] == 'gh' and tokens[i + 1] == 'pr' and tokens[i + 2] in ('create', 'edit'):
-            rest = []
-            for token in tokens[i + 3:]:
-                if token in SEPARATORS:
-                    break
-                rest.append(token)
-            return tokens[i + 2], rest, prefix_variables(tokens[:i])
+    commands = simple_commands(command)
+    for index, (assignments, words) in enumerate(commands):
+        at = next((i for i in range(len(words) - 2) if words[i] == 'gh' and words[i + 1] == 'pr'
+                   and words[i + 2] in ('create', 'edit')), None)
+        if at is None:
+            continue
+        told = at == 0 and not any(name in assignments for name in REDIRECTING_VARIABLES[1:])
+        for earlier, earlier_words in commands[:index]:
+            if (earlier_words and earlier_words[0] in MOVING_COMMANDS
+                    or any(name in earlier for name in REDIRECTING_VARIABLES)):
+                told = False
+        return words[at + 2], words[at + 3:], assignments if told else None
     return None
-
-
-def prefix_variables(before):
-    """The assignments written just before `gh`, or None where they do not settle what gh reads."""
-    variables, start = {}, len(before)
-    while start > 0:
-        found = ASSIGNMENT.match(before[start - 1])
-        if not found or before[start - 1].endswith(';'):
-            break
-        variables.setdefault(found.group(1), found.group(2))
-        start -= 1
-    if start > 0 and before[start - 1] not in SEPARATORS and not before[start - 1].endswith(';'):
-        return None
-    if any(name in variables for name in REDIRECTING_VARIABLES if name != 'GH_REPO'):
-        return None
-    for token in before[:start]:
-        if (token.rstrip(';') in REDIRECTING or token.startswith('(')
-                or any(name in token for name in REDIRECTING_VARIABLES)):
-            return None
-    return variables
 
 
 def read_flags(args):
@@ -189,12 +202,17 @@ def remote_repo(cwd, remote):
 
 
 def repository(text):
-    """(owner, name) from OWNER/REPO, HOST/OWNER/REPO, a github.com URL or an SSH address, or None."""
+    """(owner, name) on github.com from OWNER/REPO, github.com/OWNER/REPO, a URL or an SSH
+    address, or None when it names another host or cannot be read."""
     found = REMOTE.search(text)
     if found:
         return found.group(1), found.group(2)
-    parts = text.rstrip('/').split('/')
-    return (parts[-2], parts[-1]) if len(parts) >= 2 and parts[-2] and parts[-1] else None
+    if '://' in text or '@' in text:
+        return None
+    parts = text.strip('/').split('/')
+    if len(parts) == 3 and parts[0].lower() in GITHUB_HOSTS:
+        parts = parts[1:]
+    return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
 
 
 def receiving(subcommand, args, cwd, variables):
@@ -211,7 +229,7 @@ def receiving(subcommand, args, cwd, variables):
         return None
     found = PULL_URL.match(positional(args) or '') if subcommand == 'edit' else None
     if found:
-        return found.group(1), found.group(2), True
+        return (found.group(2), found.group(3), True) if found.group(1).lower() in GITHUB_HOSTS else None
     named = option(args, '--repo', '-R') or variables.get('GH_REPO') or os.environ.get('GH_REPO')
     if named:
         found = repository(named)
