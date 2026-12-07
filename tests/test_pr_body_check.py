@@ -34,10 +34,12 @@ def repo(tmp_path, url='https://github.com/me/tool.git', template=None):
     return tmp_path
 
 
-def run(command, cwd, user='me'):
-    """The hook's output for a Bash call, as the client runs it."""
+def run(command, cwd, user='me', fork='false'):
+    """The hook's output for a Bash call, as the client runs it.
+
+    fork fixes whether GitHub records the receiving repository as a fork: 'true', 'false' or '' (unreadable)."""
     payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(cwd)})
-    env = {**os.environ, 'PR_BODY_CHECK_GH_USER': user}
+    env = {**os.environ, 'PR_BODY_CHECK_GH_USER': user, 'PR_BODY_CHECK_FORK': fork}
     proc = subprocess.run([sys.executable, HOOK], input=payload.encode('utf-8'), capture_output=True, env=env)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) if proc.stdout.strip() else {}
@@ -297,3 +299,44 @@ def test_every_heading_of_the_shared_template_is_read_by_its_name_alone():
     with open(SHARED, encoding='utf-8') as f:
         names = load().headings(f.read())
     assert 'When it shows' not in names and 'When the change shows' in names
+
+
+# --- which repository receives the pull request ---------------------------------
+
+def test_an_own_fork_with_only_origin_is_not_read_as_the_receiving_repository(tmp_path):
+    # gh with a terminal offers the fork's parent as the base, so the pull request may go to someone else's.
+    r = with_shared_template(tmp_path, url='https://github.com/me/proj.git')
+    (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
+    for fork in ('true', ''):
+        out = run(f"gh pr create --title t --body '{LONG}'", r, fork=fork)
+        assert decision(out) is None and context(out), fork
+        out = run('gh pr edit 3 --body-file body.md', r, fork=fork)
+        assert decision(out) is None and 'Summary' in context(out), fork
+
+
+def test_an_own_repository_that_is_not_a_fork_is_still_small(tmp_path):
+    r = with_shared_template(tmp_path, url='https://github.com/me/proj.git')
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r, fork='false')) == 'deny'
+
+
+def test_the_base_gh_was_told_to_use_decides_without_reading_the_fork(tmp_path):
+    r = with_shared_template(tmp_path, url='https://github.com/me/proj.git')
+    subprocess.run(['git', '-C', str(r), 'remote', 'add', 'upstream', 'https://github.com/someone/proj.git'], check=True)
+    subprocess.run(['git', '-C', str(r), 'config', 'remote.origin.gh-resolved', 'base'], check=True)
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r, fork='')) == 'deny'
+    subprocess.run(['git', '-C', str(r), 'config', '--unset', 'remote.origin.gh-resolved'], check=True)
+    subprocess.run(['git', '-C', str(r), 'config', 'remote.upstream.gh-resolved', 'base'], check=True)
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r, fork='false')) is None
+
+
+def test_a_repo_flag_naming_another_repository_does_not_bring_the_clones_template(tmp_path):
+    r = with_shared_template(tmp_path, url='https://github.com/someone/proj.git')
+    (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
+    assert decision(run('gh pr edit 3 -R me/x --body-file body.md', r, fork='false')) is None
+    assert decision(run(f"gh pr create -R me/x --title t --body '{LONG}'", r, fork='false')) == 'deny'
+
+
+def test_a_repo_flag_naming_the_clones_own_remote_keeps_its_template(tmp_path):
+    r = with_shared_template(tmp_path, url='https://github.com/me/proj.git')
+    (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
+    assert decision(run('gh pr edit 3 -R me/proj --body-file body.md', r, fork='true')) == 'deny'
