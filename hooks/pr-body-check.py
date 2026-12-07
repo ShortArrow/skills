@@ -9,11 +9,13 @@ Refused in every repository, because each is wrong at either scale:
 The rest belongs to the small scale only, and is refused only when the scale is known:
 small when the receiving repository's owner is the signed-in gh user, with or without
 a pull request template; large when the owner is someone else and there is a template.
-The receiving repository is the one -R/--repo names, else the remote `gh repo set-default`
-chose, else the upstream remote, else origin. For the last two gh with a terminal also
-offers a fork's parent, so a repository of the user's own there counts as theirs only when
-GitHub says it is not a fork. The template is the clone's, and there is none when -R names
-a repository that is none of the clone's remotes.
+The receiving repository is the one -R/--repo names, else the one `gh repo set-default`
+chose, else the first of the upstream, github and origin remotes, which is what gh takes
+without a terminal (with one and no default, it stops and asks for `gh repo set-default`).
+A repository of the user's own found among those remotes counts as theirs only when GitHub
+says it is not a fork, since a pull request from a fork's clone is usually meant for its
+parent, someone else's repository. The template is the clone's, and there is none when -R
+names a repository that is none of the clone's remotes.
 On the small scale a first body over 120 characters on `gh pr create` is refused
 (pull-request's procedure, step 1). Where the clone's template also has headings, the
 template names what the body may say beyond the diff and every heading in it may be
@@ -24,6 +26,9 @@ deleted, so these are refused too:
   - a heading with nothing under it, since a section with nothing to say is deleted.
 A list or a code block continues the paragraph before it, the text right after a code
 block continues it too, and a comment line left from the template is not a paragraph.
+A comment is a line that starts with `<!--`; one never closed hides the rest of the body
+from these section rules, not from the rules refused in every repository, and a `<!--`
+in the middle of a line starts no comment.
 Someone else's repository without a template, an owner or user that cannot be read, or
 a body the shell builds (`$(...)`, a heredoc) gets context instead of a refusal, because
 the cues do not settle it: such a repository may be small or large. Where the scale is
@@ -71,13 +76,18 @@ def gh_pr_call(command):
 
 
 def option(args, *names):
-    """The value of the first of names in args, in `--x v`, `--x=v` or `-x v` form, or None."""
+    """The value of the first of names in args, or None.
+
+    Read in the forms gh accepts: `--x v`, `--x=v`, `-x v`, `-xv` and `-x=v`."""
     for i, arg in enumerate(args):
         for name in names:
             if arg == name and i + 1 < len(args):
                 return args[i + 1]
             if name.startswith('--') and arg.startswith(name + '='):
                 return arg[len(name) + 1:]
+            if not name.startswith('--') and arg.startswith(name) and len(arg) > len(name):
+                value = arg[len(name):]
+                return value[1:] if value.startswith('=') else value
     return None
 
 
@@ -109,10 +119,10 @@ def remote_repo(cwd, remote):
 def receiving(args, cwd):
     """(owner, name, named) of the repository the pull request goes to, or None.
 
-    named is True for -R/--repo and for a remote gh was told to use as the base
-    (`gh repo set-default`), since gh then asks nothing. Otherwise the upstream remote,
-    else origin, is what gh takes without a terminal, and with one it offers a fork's
-    parent too, so named is False."""
+    named is True for -R/--repo and for the default `gh repo set-default` wrote into
+    remote.<name>.gh-resolved: "base" for that remote's repository, or a bare owner/name.
+    Otherwise it is the first of the upstream, github and origin remotes, which gh takes
+    without a terminal, and named is False."""
     flag = option(args, '--repo', '-R')
     if flag:
         parts = flag.split('/')
@@ -123,9 +133,9 @@ def receiving(args, cwd):
             found = remote_repo(cwd, key[len('remote.'):-len('.gh-resolved')])
             if found:
                 return (*found, True)
-        elif value.startswith('base:') and value.count('/') == 1:
-            return (*value[len('base:'):].split('/'), True)
-    for remote in ('upstream', 'origin'):
+        elif value.count('/') == 1:
+            return (*value.split('/'), True)
+    for remote in ('upstream', 'github', 'origin'):
         found = remote_repo(cwd, remote)
         if found:
             return (*found, False)
@@ -150,7 +160,8 @@ def settled_owner(target, user):
     """The receiving repository's owner, or None where the pull request may go elsewhere.
 
     A guessed repository of the user's own that is a fork, or may be one, is not settled:
-    gh with a terminal offers its parent, someone else's repository, as the base."""
+    a pull request from a fork's clone is usually meant for its parent, someone else's
+    repository, even where gh without a terminal would send it to the fork itself."""
     if target is None:
         return None
     owner, name, named = target

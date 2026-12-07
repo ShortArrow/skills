@@ -86,14 +86,21 @@ so a body of one paragraph may drop every heading and still passes.
 A heading in another language or one level down,
 such as `## なぜ` or a `###` under a section,
 is a heading the template does not have, and is refused as such.
-A table, a quote, indented code and a heading underlined with `=` or `-` each count as one more paragraph,
-and nothing after a `<!--` that is never closed is read.
+A table, a quote, indented code and a heading underlined with `=` or `-` each count as one more paragraph.
+A comment is a line that starts with `<!--`;
+one that is never closed hides the rest of the body from these section rules,
+though not from the rules refused at every scale,
+and a `<!--` in the middle of a line starts no comment.
 The rules apply to a body given to `gh pr edit` with `--body` as well as with `--body-file`.
 The receiving repository is the one `-R` names,
-else the remote `gh repo set-default` chose, else `upstream`,
-else `origin`.
-For the last two, `gh` with a terminal also offers a fork's parent as the base,
-so a repository of the user's own found there counts as owned only when GitHub says it is not a fork.
+else the one `gh repo set-default` chose,
+else the first of the `upstream`, `github` and `origin` remotes,
+which is what `gh` takes without a terminal;
+with a terminal and no default,
+`gh` stops and asks for `gh repo set-default`.
+A repository of the user's own found among those remotes counts as owned only when GitHub says it is not a fork,
+since a pull request from a fork's clone is usually meant for its parent,
+someone else's repository.
 When `-R` names a repository that is none of the clone's remotes,
 the clone's template is not that repository's,
 and no section rule applies.
