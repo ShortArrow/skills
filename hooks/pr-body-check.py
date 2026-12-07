@@ -61,7 +61,6 @@ HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
 REMOTE = re.compile(r'(?:^|//|@)(?:www\.|ssh\.)?github\.com(?::\d+)?[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$', re.I)
-PULL_URL = re.compile(r'^https?://([^/\s]+)/([^/\s]+)/([^/\s]+)/pull/\d+', re.I)
 GITHUB_HOSTS = ('github.com', 'www.github.com')
 VALUE_LETTERS = 'aBbFHlmprRTt'
 LONG_SWITCHES = ('--draft', '--dry-run', '--editor', '--fill', '--fill-first', '--fill-verbose',
@@ -466,6 +465,25 @@ def repository(text):
     return (owner, name) if owner and name else None
 
 
+def pull_request(text):
+    """(host, owner, name) of a pull request URL, split as Go's url.Parse splits it, or None.
+
+    The authority ends at the first /, ? or #, and the user is taken off at its last @ before
+    anything is decoded; then the host and the path are percent-decoded, and the path must start
+    /OWNER/NAME/pull/NUMBER."""
+    found = re.match(r'^https?://([^/?#]*)([^?#]*)', text, re.I)
+    if not found:
+        return None
+    host = go_lower(urllib.parse.unquote(found.group(1).rpartition('@')[2]))
+    parts = urllib.parse.unquote(found.group(2)).split('/')
+    if len(parts) < 5 or parts[0] or parts[3].lower() != 'pull' or not re.match(r'\d', parts[4]):
+        return None
+    owner, name = parts[1], parts[2]
+    if not owner or not name or re.search(r'\s', owner + name):
+        return None
+    return host, owner, name
+
+
 def receiving(subcommand, args, cwd, variables):
     """(owner, name, named) of the repository the pull request goes to, or None.
 
@@ -480,10 +498,9 @@ def receiving(subcommand, args, cwd, variables):
     where no remote is on github.com. A None is judged by the default branch's rule."""
     if variables is None:
         return None
-    pull = urllib.parse.unquote(positional(args) or '')
-    found = PULL_URL.match(pull) if subcommand == 'edit' else None
+    found = pull_request(positional(args) or '') if subcommand == 'edit' else None
     if found:
-        return (found.group(2), found.group(3), True) if found.group(1).lower() in GITHUB_HOSTS else None
+        return (found[1], found[2], True) if found[0] in GITHUB_HOSTS else None
     named = option(args, '--repo', '-R')
     if not named:
         named = variables['GH_REPO'] if 'GH_REPO' in variables else os.environ.get('GH_REPO')
