@@ -133,9 +133,9 @@ def test_where_the_scale_cannot_be_told_the_small_rules_come_as_context(tmp_path
     assert decision(out) is None and '120' in context(out)
 
 
-def test_the_two_lookups_together_stay_within_one_time_limit(monkeypatch):
-    """The login and the fork lookup share one limit, so two slow answers cannot outlast the
-    client's hook timeout."""
+def test_the_lookups_together_stay_within_one_time_limit(monkeypatch):
+    """Reading the remotes, the login and the fork lookup share one limit, so slow answers
+    cannot outlast the client's hook timeout."""
     import importlib.util
     spec = importlib.util.spec_from_file_location('pr_body_check', HOOK)
     hook = importlib.util.module_from_spec(spec)
@@ -153,8 +153,8 @@ def test_the_two_lookups_together_stay_within_one_time_limit(monkeypatch):
     monkeypatch.setattr(hook.time, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(hook.subprocess, 'run', slow)
     hook.start_clock()
-    assert hook.login() is None and hook.is_fork('me', 'proj') is None
-    assert len(given) == 2 and sum(given) <= hook.LOOKUP_SECONDS
+    assert hook.remotes('.') == [] and hook.login() is None and hook.is_fork('me', 'proj') is None
+    assert len(given) == 3 and sum(given) <= hook.LOOKUP_SECONDS
 
 
 # --- what the hook cannot read -----------------------------------------------
@@ -217,7 +217,15 @@ SHAPES = {
     'GH_REPO in the environment naming someone else\'s': ('', '', 'other/proj', 'other', None),
     'a pull request URL of someone else\'s': ('', 'URL other', None, 'other', None),
     'a pull request URL of the user\'s own': ('', 'URL me', None, 'own', None),
+    'a title naming someone else\'s pull request': ('', "--title 'Follows https://github.com/other/proj/pull/3'", None, None, None),
+    'a title naming the user\'s own pull request': ('', "--title 'Follows https://github.com/me/proj/pull/3'", None, None, None),
+    'after a commit message with -R in it': ("git commit -m 'accept -R in the hook' && ", '', None, None, None),
+    'after gh -R naming someone else\'s': ('gh issue view 5 -R other/proj && ', '', None, None, None),
+    'after gh -R naming the user\'s own': ('gh issue view 5 -R me/proj && ', '', None, None, None),
+    '-R naming the user\'s own, GH_REPO in the environment someone else\'s': ('', '-R me/proj', 'other/proj', 'own', 'me'),
 }
+
+UNNAMED = [s for s, shape in SHAPES.items() if shape[3] is None]
 
 CALLS = {
     # name: (command after gh pr, whether its rule is a small-scale one)
@@ -238,6 +246,13 @@ def sends_to(kind, shape):
     if named == 'own':
         return {'true': 'fork', 'false': 'own', '': 'unknown'}[fork]
     return KINDS[kind][6]
+
+
+def nothing_else_named(kind, shape):
+    """Whether every repository the line and the clone's remotes name is the user's own."""
+    origin, remotes, _, user, _, _, _ = KINDS[kind]
+    prefix, words, gh_repo, _, _ = SHAPES[shape]
+    return bool(user) and 'other/' not in ' '.join((origin, prefix, words, gh_repo or '', *(u for _, u in remotes)))
 
 
 def earlier_rule_refuses(kind, shape, call):
@@ -280,7 +295,7 @@ def test_every_shape_on_every_kind_of_clone(tmp_path, kind, shape, call):
         assert got == 'deny', 'a rule refused in every repository let the body through'
     elif where in ('other', 'fork'):
         assert got != 'deny', 'a small-scale rule refused a pull request to someone else or from a fork'
-    elif where == 'own' and (call == 'long first body' or KINDS[kind][5]):
+    elif where == 'own' and (call == 'long first body' or KINDS[kind][5]) and nothing_else_named(kind, shape):
         assert got == 'deny', 'a small-scale rule let a pull request to the user\'s own repository through'
     if earlier_rule_refuses(kind, shape, call) and where not in ('other', 'fork'):
         assert got == 'deny', 'the earlier rule refused this, and it goes to the user\'s own repository'
@@ -295,8 +310,9 @@ RELEASED = {
     ('own without a template', 'GH_REPO on the line naming someone else\'s'): 'gh reads GH_REPO before the remotes',
     ('own without a template', 'GH_REPO in the environment naming someone else\'s'): 'gh reads GH_REPO before the remotes',
     **{('own fork without a template', s): 'the clone is the user\'s fork, whose pull requests usually go to its parent'
-       for s in ('alone', 'after git add, commit and push', '-R naming the user\'s own', '--repo= naming the user\'s own',
-                 'GH_REPO on the line naming the user\'s own')},
+       for s in (*UNNAMED, '-R naming the user\'s own', '--repo= naming the user\'s own',
+                 'GH_REPO on the line naming the user\'s own',
+                 '-R naming the user\'s own, GH_REPO in the environment someone else\'s')},
     **{(k, s): 'gh sends to the repository the line names, someone else\'s'
        for k in ('own fork without a template', 'own without a template, fork unknown',
                  'own with a remote named github that is someone else\'s', 'own with a default on someone else\'s')
@@ -304,9 +320,10 @@ RELEASED = {
                  'GH_REPO on the line naming someone else\'s', 'GH_REPO in the environment naming someone else\'s')},
     **{(k, s): 'gh takes the default, or a remote named upstream or github, before origin'
        for k in ('own with a remote named github that is someone else\'s', 'own with a default on someone else\'s')
-       for s in ('alone', 'after git add, commit and push')},
+       for s in UNNAMED},
     **{('fork with an upstream remote', s): 'the clone is the user\'s fork; -R names the fork itself'
-       for s in ('-R naming the user\'s own', '--repo= naming the user\'s own')},
+       for s in ('-R naming the user\'s own', '--repo= naming the user\'s own',
+                 '-R naming the user\'s own, GH_REPO in the environment someone else\'s')},
 }
 
 
