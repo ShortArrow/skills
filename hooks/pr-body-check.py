@@ -137,6 +137,23 @@ def unquoted_operators(text):
     return runs + [run] if run else runs
 
 
+def quotes_whole(command):
+    """Whether every quote in command opens at the start of a word or after its = and closes at
+    its end, so that no quote joins with plain text into one word the hook cannot see whole."""
+    quote, edges = None, ' \t\n' + PUNCTUATION
+    for at, char in enumerate(command):
+        if quote:
+            if char == quote:
+                quote = None
+                if command[at + 1:at + 2] not in ('', *edges):
+                    return False
+        elif char in '"\'':
+            if at and command[at - 1] not in edges + '=':
+                return False
+            quote = char
+    return True
+
+
 def continuations_only(command):
     """Whether every backslash in command is outside quotes and right before a newline, the
     one place every bash reads it as joining two lines."""
@@ -187,7 +204,7 @@ def recognised_commands(command):
     comment, a redirection, a subshell, a background &, a quoted word made only of operator
     characters, an assignment in a form the shell spells otherwise, or a variable gh reads
     written in another case) makes the line unrecognised."""
-    if '\r' in command or not continuations_only(command) or expands(command):
+    if '\r' in command or not continuations_only(command) or not quotes_whole(command) or expands(command):
         return None
     text = command.replace('\\\n', '')
     if any(char in text for char in '$\\`') or comments_removed(text) != text:
@@ -258,7 +275,7 @@ def moves(assignments, words):
 
 def harmless_git_options(subcommand, words):
     """Whether every option in a git subcommand's words is in HARMLESS_GIT_OPTIONS; the word
-    after -m is a message only for the subcommands where -m takes one."""
+    after -m is a message only where -m takes one: commit, tag, merge, stash push and stash save."""
     after_message = False
     for word in words:
         if after_message:
@@ -266,7 +283,8 @@ def harmless_git_options(subcommand, words):
         elif word.startswith('-'):
             if word not in HARMLESS_GIT_OPTIONS:
                 return False
-            after_message = word in ('-m', '-am') and subcommand in ('commit', 'tag', 'merge', 'stash')
+            after_message = word in ('-m', '-am') and (
+                subcommand in ('commit', 'tag', 'merge') or subcommand == 'stash' and words[:1] in (['push'], ['save']))
     return True
 
 
@@ -349,6 +367,9 @@ def read_flags(args):
                     break
                 values.pop('-' + letter, None)
                 values['-' + letter] = ''
+                if arg[2 + at:3 + at] == '=':
+                    values['-' + letter] = arg[3 + at:]
+                    break
         else:
             positionals.append(arg)
     return values, positionals
@@ -423,7 +444,7 @@ def receiving(subcommand, args, cwd, variables):
     if found:
         return (found.group(2), found.group(3), True) if found.group(1).lower() in GITHUB_HOSTS else None
     named = option(args, '--repo', '-R')
-    if named is None:
+    if not named:
         named = variables['GH_REPO'] if 'GH_REPO' in variables else os.environ.get('GH_REPO')
     if named:
         found = repository(named)
