@@ -436,12 +436,12 @@ def repository(text):
     or None when it names another host or cannot be read. Never raises.
 
     OWNER/REPO and HOST/OWNER/REPO are split at their slashes; a URL or an SSH address is split
-    by hand into authority and path after an SSH address is rewritten as an ssh URL, its query
+    by hand into authority and path after a git@ address is rewritten as an ssh URL, as gh does for that user only, its query
     and fragment dropped, its user taken off at the last @, its port dropped, and its host and
     path percent-decoded. The path, trimmed of slashes, holds exactly
     the owner and the name, the name without .git."""
     value = text.strip()
-    if '://' not in value and re.match(r'^[^/:]*@[^/]*:', value):
+    if value.startswith('git@') and '://' not in value:
         value = 'ssh://' + value.replace(':', '/', 1)
     if '://' in value:
         rest = value.split('://', 1)[1].split('#', 1)[0].split('?', 1)[0]
@@ -571,8 +571,9 @@ def template_of(cwd):
         full = os.path.join(cwd, folder)
         if os.path.isdir(full):
             for name in sorted(os.listdir(full)):
-                with open(os.path.join(full, name), encoding='utf-8', errors='replace') as handle:
-                    texts.append(handle.read())
+                if os.path.isfile(os.path.join(full, name)):
+                    with open(os.path.join(full, name), encoding='utf-8', errors='replace') as handle:
+                        texts.append(handle.read())
     return '\n'.join(texts) if texts else None
 
 
@@ -730,7 +731,10 @@ def note(text):
 def verdict(payload):
     """The hook's output for the whole command: the first refusal among its gh pr calls,
     else the first note, else None."""
-    command = (payload.get('tool_input') or {}).get('command') or ''
+    tool_input = payload.get('tool_input')
+    command = tool_input.get('command') if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return None
     cwd = payload.get('cwd') or os.getcwd()
     try:
         calls = gh_pr_calls(command)
