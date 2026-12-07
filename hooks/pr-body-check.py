@@ -403,8 +403,13 @@ def body_of(args, cwd):
 
 
 def git(cwd, *args):
-    proc = subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, timeout=10)
-    return proc.stdout.strip() if proc.returncode == 0 else ''
+    """git's output in cwd, its bytes read as UTF-8 with replacement, or '' when git fails or
+    cannot be started there."""
+    try:
+        proc = subprocess.run(['git', '-C', cwd, *args], capture_output=True, timeout=10)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ''
+    return proc.stdout.decode('utf-8', 'replace').strip() if proc.returncode == 0 else ''
 
 
 def remote_repo(cwd, remote):
@@ -431,17 +436,19 @@ def repository(text):
     or None when it names another host or cannot be read. Never raises.
 
     OWNER/REPO and HOST/OWNER/REPO are split at their slashes; a URL or an SSH address is split
-    by hand into authority and path, its query and fragment dropped, its user taken off at the
-    last @ and its host and path percent-decoded. The path, trimmed of slashes, holds exactly
+    by hand into authority and path after an SSH address is rewritten as an ssh URL, its query
+    and fragment dropped, its user taken off at the last @, its port dropped, and its host and
+    path percent-decoded. The path, trimmed of slashes, holds exactly
     the owner and the name, the name without .git."""
     value = text.strip()
-    scp = re.match(r'^[^@/:]+@([^:/]+):(.*)$', value)
-    if scp:
-        host, path = scp.group(1), scp.group(2)
-    elif '://' in value:
+    if '://' not in value and re.match(r'^[^/:]*@[^/]*:', value):
+        value = 'ssh://' + value.replace(':', '/', 1)
+    if '://' in value:
         rest = value.split('://', 1)[1].split('#', 1)[0].split('?', 1)[0]
         authority, _, path = rest.partition('/')
         host = authority.rpartition('@')[2]
+        if ':' in host and not host.startswith('['):
+            host = host.rpartition(':')[0]
     else:
         parts = value.split('/')
         if len(parts) == 2:
@@ -730,9 +737,23 @@ def verdict(payload):
     except ValueError as error:
         return note(f'the body could not be read ({error}), so its links, line breaks and headings were not checked; '
                     'write it to a file and pass it with --body-file.')
-    outputs = [output for output in (judged(*call, cwd) for call in calls) if output]
+    outputs = [output for output in (judged_safely(*call, cwd) for call in calls) if output]
     refusals = [output for output in outputs if output['hookSpecificOutput'].get('permissionDecision') == 'deny']
     return (refusals or outputs or [None])[0]
+
+
+def judged_safely(subcommand, args, variables, cwd):
+    """judged, and where reading the clone or the body raises, the call judged as untold, the
+    way the default branch judged every call; a call that raises even then is judged in the
+    folder the hook runs in, so the refusals owed in every repository stay."""
+    try:
+        return judged(subcommand, args, variables, cwd)
+    except Exception:
+        pass
+    try:
+        return judged(subcommand, args, None, cwd)
+    except Exception:
+        return judged(subcommand, args, None, os.getcwd())
 
 
 def judged(subcommand, args, variables, cwd):
@@ -778,7 +799,7 @@ def main():
         return
     out = verdict(payload) if isinstance(payload, dict) else None
     if out:
-        sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode('utf-8'))
+        sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode('utf-8', 'replace'))
 
 
 if __name__ == '__main__':
