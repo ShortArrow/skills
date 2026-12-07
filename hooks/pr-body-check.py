@@ -480,7 +480,8 @@ def receiving(subcommand, args, cwd, variables):
     where no remote is on github.com. A None is judged by the default branch's rule."""
     if variables is None:
         return None
-    found = PULL_URL.match(positional(args) or '') if subcommand == 'edit' else None
+    pull = urllib.parse.unquote(positional(args) or '')
+    found = PULL_URL.match(pull) if subcommand == 'edit' else None
     if found:
         return (found.group(2), found.group(3), True) if found.group(1).lower() in GITHUB_HOSTS else None
     named = option(args, '--repo', '-R')
