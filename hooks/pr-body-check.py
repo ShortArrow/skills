@@ -79,7 +79,7 @@ HARMLESS_BUILTINS = (':', '[', 'bg', 'break', 'caller', 'continue', 'dirs', 'dis
                      'fg', 'help', 'kill', 'logout', 'pwd', 'return', 'shift', 'suspend', 'test', 'times', 'true',
                      'type', 'ulimit', 'umask', 'wait')
 HARMLESS_GIT = ('add', 'commit', 'push', 'pull', 'fetch', 'diff', 'status', 'log', 'show', 'restore', 'switch',
-                'checkout', 'stash', 'rm', 'mv', 'reset', 'branch', 'tag', 'merge')
+                'checkout', 'stash', 'rm', 'reset', 'branch', 'tag', 'merge')
 HARMLESS_GIT_OPTIONS = ('-m', '-a', '-am', '--amend', '--no-edit', '-A', '--all', '-u', '--set-upstream', '-q',
                         '--quiet', '-s', '--short', '--stat', '--cached', '--staged', '-v', '--verbose', '-p',
                         '--patch', '-n', '--oneline', '-f', '--force-with-lease', '-b', '-c', '-d', '-D', '--hard',
@@ -163,7 +163,7 @@ def recognised_commands(command):
     comment, a redirection, a subshell, a background &, a quoted word made only of operator
     characters, an assignment in a form the shell spells otherwise, or a variable gh reads
     written in another case) makes the line unrecognised."""
-    if not continuations_only(command):
+    if '\r' in command or not continuations_only(command):
         return None
     text = command.replace('\\\n', '')
     if any(char in text for char in '$\\`') or comments_removed(text) != text:
@@ -181,18 +181,20 @@ def recognised_commands(command):
         if token in operators:
             if token.replace('\n', '') not in ('', *SEPARATORS):
                 return None
-            found.append(current)
+            found.append((current, token == '|'))
             current = []
         else:
             current.append(token)
-    found.append(current)
-    commands = []
-    for words in found:
+    found.append((current, False))
+    commands, depth = [], 0
+    for words, piped in found:
         at = 0
         while at < len(words) and words[at] in RESERVED:
+            depth += {'while': 1, 'until': 1, 'done': -1}.get(words[at], 0)
             at += 1
             if words[at - 1] == 'time' and words[at:at + 1] == ['-p']:
                 at += 1
+        depth += words[at:at + 1] == ['for']
         first = at
         while at < len(words) and ASSIGNMENT.match(words[at]):
             at += 1
@@ -201,7 +203,7 @@ def recognised_commands(command):
             return None
         if at < len(words) and '=' in words[at]:
             return None
-        commands.append((assignments, words[at:]))
+        commands.append((assignments, words[at:], depth > 0, piped))
     return commands
 
 
@@ -275,14 +277,21 @@ def gh_pr_calls(command):
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
     commands = recognised_commands(command)
-    calls = []
-    for index, (assignments, words) in enumerate(commands or []):
+    calls, wrapped = [], False
+    for index, (assignments, words, in_loop, piped) in enumerate(commands or []):
         if words[:2] == ['gh', 'pr'] and words[2:3] in (['create'], ['edit']):
-            told = (not any(redirecting(name) and name != 'GH_REPO' for name in assignments)
-                    and not any(moves(*earlier) for earlier in commands[:index]))
+            told = (not in_loop and not piped
+                    and not any(redirecting(name) and name != 'GH_REPO' for name in assignments)
+                    and not any(moves(a, w) for a, w, _, _ in commands[:index]))
             calls.append((words[2], words[3:], assignments if told else None))
+        elif words[:1] and words[0] not in HARMLESS_BUILTINS and any(
+                words[i:i + 2] == ['gh', 'pr'] and words[i + 2:i + 3] in (['create'], ['edit'])
+                for i in range(1, len(words))):
+            wrapped = True
     whole = whole_line_calls(command)
-    return calls if calls and len(calls) >= len(whole) else [(*call, None) for call in whole]
+    if calls and not wrapped and len(calls) >= len(whole):
+        return calls
+    return [(*call, None) for call in whole] + [(sub, args, None) for sub, args, _ in calls]
 
 
 def read_flags(args):
@@ -378,10 +387,12 @@ def receiving(subcommand, args, cwd, variables):
     named is True for a pull request URL given to edit as its argument, -R/--repo, GH_REPO
     (written before the command or in the environment), and the one default
     `gh repo set-default` wrote into remote.<name>.gh-resolved: "base" for that remote's
-    repository, or a bare owner/name. Otherwise it is the first of the upstream, github and
+    repository, or owner/name with or without its host; as gh does, a default on a remote
+    whose name has a dot or that has no address is passed over. Otherwise it is the first of the upstream, github and
     origin remotes, their names matched without regard to case, which gh takes without a
     terminal, and named is False. None where the command moves or sets GH_REPO before gh
-    (variables is None), where there are two defaults, or where no remote is on github.com."""
+    (variables is None), where there are two defaults or one on another host's remote, or
+    where no remote is on github.com. A None is judged by the default branch's rule."""
     if variables is None:
         return None
     found = PULL_URL.match(positional(args) or '') if subcommand == 'edit' else None
@@ -393,16 +404,18 @@ def receiving(subcommand, args, cwd, variables):
     if named:
         found = repository(named)
         return (*found, True) if found else None
-    defaults = git(cwd, 'config', '--get-regexp', r'^remote\..*\.gh-resolved$').splitlines()
+    defaults = []
+    for line in git(cwd, 'config', '--get-regexp', r'^remote\..*\.gh-resolved$').splitlines():
+        key, _, value = line.partition(' ')
+        remote = key[len('remote.'):-len('.gh-resolved')]
+        if '.' in remote or not git(cwd, 'remote', 'get-url', remote):
+            continue
+        found = remote_repo(cwd, remote)
+        defaults.append((found if value == 'base' else repository(value)) if found else None)
     if len(defaults) > 1:
         return None
-    for line in defaults:
-        key, _, value = line.partition(' ')
-        if value == 'base':
-            found = remote_repo(cwd, key[len('remote.'):-len('.gh-resolved')])
-            return (*found, True) if found else None
-        elif value.count('/') == 1:
-            return (*value.split('/'), True)
+    if defaults:
+        return (*defaults[0], True) if defaults[0] else None
     names = {name.lower(): name for name in git(cwd, 'remote').split()}
     for remote in ('upstream', 'github', 'origin'):
         found = remote_repo(cwd, names[remote]) if remote in names else None
@@ -655,7 +668,7 @@ def judged(subcommand, args, variables, cwd):
     sectioning = section_problems(body, template)
     long_first = subcommand == 'create' and len(body.strip()) > FIRST_BODY_LIMIT
     user = login() if sectioning or long_first else None
-    if variables is None:
+    if variables is None or target is None:
         size = 'small' if long_first and guessed_scale(guessed_owner(args, cwd), user, template) == 'small' else None
     else:
         size = scale(settled_owner(target, user), user, template) if sectioning or long_first else None

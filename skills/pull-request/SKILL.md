@@ -116,8 +116,13 @@ A word in another command's arguments or in quoted text,
 such as a commit message, changes nothing,
 and every `gh pr create` or `gh pr edit` in the line is judged.
 Anything else, such as a `$`, a comment, a redirection, a subshell,
-`cd`, `env` or `export`, leaves the receiving repository untold,
-as do a host other than github.com and two defaults.
+a carriage return, `cd`, `env` or `export`,
+or `gh` inside a loop or before a pipe,
+leaves the receiving repository untold,
+as do a host other than github.com,
+two defaults and a default on another host's remote;
+a default on a remote whose name has a dot or that has no address is passed over,
+as `gh` does.
 An untold call keeps the rule the hook had before:
 a long first body to a repository it guesses from `-R` or the upstream or origin remote is the user's own,
 with no template, is refused, and the rest comes as context.
