@@ -14,11 +14,13 @@ The receiving repository is the one a pull request URL given to `gh pr edit` nam
 upstream, github and origin remotes. gh without a terminal takes that remote; with one and
 no default, it takes the one repository the remotes and their parents make, and stops to
 ask for a default when they make more than one. The receiving repository is not told where
-gh may read another one than the hook would: gh run under another command, GH_HOST, GIT_DIR
-or GIT_WORK_TREE assigned for it, an earlier simple command that is cd, pushd, popd, source,
-., export, declare, typeset, set or unset or that assigns one of those variables or GH_REPO,
-a host other than github.com, or two defaults. Only the command position of each simple
-command is read, never its arguments or quoted text. A
+gh may read another one than the hook would: gh run under another command, a GH_ or GIT_
+variable other than GH_REPO assigned for it, an earlier simple command that is cd, pushd,
+popd, source, ., export, declare, typeset, set, unset or eval (also behind builtin or
+command) or that assigns a GH_ or GIT_ variable, a host other than github.com, or two
+defaults. The line is cut at the shell's operators and newlines, the reserved words that open
+a compound command are passed over, and only the command position of each simple command is
+read, never its arguments or quoted text. A
 repository of the user's own found among those remotes counts as theirs only when GitHub
 says it is not a fork, since a pull request from a fork's clone is usually meant for its
 parent, someone else's repository. The template is the clone's, and there is none when the
@@ -66,19 +68,28 @@ VALUE_LETTERS = 'aBbFHlmprRTt'
 LONG_SWITCHES = ('--draft', '--dry-run', '--editor', '--fill', '--fill-first', '--fill-verbose',
                  '--no-maintainer-edit', '--web', '--remove-milestone', '--help')
 ASSIGNMENT = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$', re.S)
-OPERATOR = re.compile(r'^[();<>|&]+$')
-MOVING_COMMANDS = ('cd', 'pushd', 'popd', 'source', '.', 'export', 'declare', 'typeset', 'set', 'unset')
-REDIRECTING_VARIABLES = ('GH_REPO', 'GH_HOST', 'GIT_DIR', 'GIT_WORK_TREE')
+OPERATOR = re.compile(r'^[();<>|&\n]+$')
+RESERVED = ('{', '}', '!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'time')
+WRAPPERS = ('builtin', 'command')
+MOVING_COMMANDS = ('cd', 'pushd', 'popd', 'source', '.', 'export', 'declare', 'typeset', 'set', 'unset',
+                   'eval')
+
+
+def gh_variable(name):
+    """Whether a variable is one git or gh reads to find a repository, a host or a configuration."""
+    return name.startswith(('GH_', 'GIT_'))
 
 
 def simple_commands(command):
     """The simple commands of a shell command line, each as (assignments, words).
 
     The line is split into words as the shell splits it, with quoted text kept as one word,
-    and cut at the operators (`&&`, `||`, `;`, `|`, `(`, `)`, redirections). The leading
-    NAME=value words of each simple command are its assignments; the rest are its words, the
-    first of which is the command."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    and cut at the operators (`&&`, `||`, `;`, `|`, `(`, `)`, redirections, a newline). The
+    reserved words that open a compound command (`{`, `!`, `if`, `then`, `do` and the like)
+    are dropped from the front, the NAME=value words after them are the assignments, and the
+    rest are the words, the first of which is the command."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars='();<>|&\n')
+    lexer.whitespace = ' \t\r'
     lexer.whitespace_split = True
     found, current = [], []
     for token in lexer:
@@ -91,11 +102,22 @@ def simple_commands(command):
     commands = []
     for words in found:
         at = 0
+        while at < len(words) and words[at] in RESERVED:
+            at += 1
+        first = at
         while at < len(words) and ASSIGNMENT.match(words[at]):
             at += 1
-        assignments = dict(ASSIGNMENT.match(w).groups() for w in words[:at])
+        assignments = dict(ASSIGNMENT.match(w).groups() for w in words[first:at])
         commands.append((assignments, words[at:]))
     return commands
+
+
+def command_word(words):
+    """The command a simple command runs, looking through `builtin` and `command`."""
+    at = 0
+    while at < len(words) - 1 and words[at] in WRAPPERS:
+        at += 1
+    return words[at] if words else None
 
 
 def gh_pr_call(command):
@@ -103,10 +125,11 @@ def gh_pr_call(command):
 
     variables holds the assignments of gh's own simple command. It is None where gh may read
     another repository than the hook would: gh runs under another command (`env`, `nice`),
-    its assignments set GH_HOST, GIT_DIR or GIT_WORK_TREE, or an earlier simple command moves
-    the directory or the environment (cd, pushd, popd, source, ., export, declare, typeset,
-    set, unset) or assigns one of GH_REPO, GH_HOST, GIT_DIR and GIT_WORK_TREE. Only the
-    command position is read, so a word in an argument or in quoted text changes nothing.
+    its assignments set a GH_ or GIT_ variable other than GH_REPO, or an earlier simple
+    command moves the directory or the environment (cd, pushd, popd, source, ., export,
+    declare, typeset, set, unset, eval, also behind builtin or command) or assigns a GH_ or
+    GIT_ variable. Only the command position is read, so a word in an argument or in quoted
+    text changes nothing.
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
@@ -119,10 +142,9 @@ def gh_pr_call(command):
                    and words[i + 2] in ('create', 'edit')), None)
         if at is None:
             continue
-        told = at == 0 and not any(name in assignments for name in REDIRECTING_VARIABLES[1:])
+        told = at == 0 and not any(gh_variable(name) and name != 'GH_REPO' for name in assignments)
         for earlier, earlier_words in commands[:index]:
-            if (earlier_words and earlier_words[0] in MOVING_COMMANDS
-                    or any(name in earlier for name in REDIRECTING_VARIABLES)):
+            if command_word(earlier_words) in MOVING_COMMANDS or any(map(gh_variable, earlier)):
                 told = False
         return words[at + 2], words[at + 3:], assignments if told else None
     return None
@@ -230,7 +252,9 @@ def receiving(subcommand, args, cwd, variables):
     found = PULL_URL.match(positional(args) or '') if subcommand == 'edit' else None
     if found:
         return (found.group(2), found.group(3), True) if found.group(1).lower() in GITHUB_HOSTS else None
-    named = option(args, '--repo', '-R') or variables.get('GH_REPO') or os.environ.get('GH_REPO')
+    named = option(args, '--repo', '-R')
+    if named is None:
+        named = variables['GH_REPO'] if 'GH_REPO' in variables else os.environ.get('GH_REPO')
     if named:
         found = repository(named)
         return (*found, True) if found else None

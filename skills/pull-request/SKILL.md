@@ -101,12 +101,15 @@ with a terminal and no default,
 it takes the one repository the remotes and their parents make,
 and stops to ask for a default when they make more than one.
 The hook does not tell the receiving repository where `gh` may read another one than it would:
-`gh` run under another command such as `env` or `nice`, `GH_HOST`,
-`GIT_DIR` or `GIT_WORK_TREE` assigned for it,
+`gh` run under another command such as `env` or `nice`,
+a `GH_` or `GIT_` variable other than `GH_REPO` assigned for it,
 an earlier command that is `cd`, `pushd`, `popd`, `source`, `.`,
-`export`, `declare`, `typeset`, `set` or `unset`,
-or that assigns one of those variables or `GH_REPO`,
+`export`, `declare`, `typeset`, `set`, `unset` or `eval`,
+also behind `builtin` or `command`,
+or that assigns a `GH_` or `GIT_` variable,
 a host other than github.com, or two defaults.
+`gh` inside a brace group, an `if`,
+a loop or after `!` is read as `gh` alone.
 Only the word in command position is read,
 so a word in an argument or in quoted text, such as a commit message,
 changes nothing.
