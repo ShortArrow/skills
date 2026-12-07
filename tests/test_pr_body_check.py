@@ -458,3 +458,89 @@ def test_a_command_that_may_point_gh_elsewhere_leaves_the_receiving_repository_u
                    '. ./ghenv.sh && ', 'source ./ghenv.sh && ', 'GH_HOST=ghe.example.com '):
         out = run(f"{prefix}gh pr create --title t --body '{LONG}'", r)
         assert decision(out) is None and context(out), prefix
+
+
+# --- command shapes x receiving repositories ------------------------------------
+# The rule: on the user's own repository that is not a fork, the hook refuses whatever the
+# shape of the command around gh, except the shapes in UNTOLD, where gh may read another
+# repository than the hook would; there it gives context. On a fork, on someone else's
+# repository, and where the owner cannot be read, no small-scale rule refuses.
+
+TOLD = {
+    'alone': ('', ''),
+    'chained after git, GH_REPO quoted in a message': ("git add . && git commit -m 'set GH_REPO' && git push && ", ''),
+    'after a command with a dot argument': ('git diff . && ', ''),
+    'after a semicolon': ('true; ', ''),
+    'with an unrelated variable': ('FOO=1 ', ''),
+    'followed by another command': ('', ' && echo done'),
+    'after a pipe': ('echo x | ', ''),
+    'after a quoted cd': ("echo 'cd ..' && ", ''),
+}
+UNTOLD = {
+    'after cd': ('cd ../theirs && ', ''),
+    'in a subshell after cd': ('(cd ../theirs && ', ')'),
+    'after source': ('source ./env.sh && ', ''),
+    'after a dot command': ('. ./env.sh && ', ''),
+    'after export': ('export GH_REPO=other/proj && ', ''),
+    'with GIT_DIR': ('GIT_DIR=../theirs/.git ', ''),
+    'with GH_HOST': ('GH_HOST=ghe.example.com ', ''),
+    'under env': ('env -C ../theirs ', ''),
+    'under nice': ('nice -n 19 ', ''),
+}
+KINDS = {
+    'own': ('https://github.com/me/proj.git', 'me', 'false', True),
+    'own without a template': ('https://github.com/me/proj.git', 'me', 'false', False),
+    'own fork': ('https://github.com/me/proj.git', 'me', 'true', True),
+    "someone else's": ('https://github.com/other/proj.git', 'me', 'false', True),
+    'owner untold': ('https://github.com/me/proj.git', '', 'false', True),
+}
+CALLS = {
+    'long first body': f"gh pr create --title t --body '{LONG}'",
+    'heading the template lacks': 'gh pr edit 12 --body-file body.md',
+}
+REFUSED_ON_OWN = {('own', 'long first body'), ('own', 'heading the template lacks'),
+                  ('own without a template', 'long first body')}
+ROWS = [(shape, kind, call) for shape in [*TOLD, *UNTOLD] for kind in KINDS for call in CALLS]
+
+
+def clone_of(tmp_path, kind):
+    url, _, _, template = KINDS[kind]
+    r = with_shared_template(tmp_path, url=url) if template else repo(tmp_path, url=url)
+    (r / 'body.md').write_text('## Summary\n\nThis PR changes a.py.\n', encoding='utf-8')
+    return r
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize('shape,kind,call', ROWS)
+def test_every_shape_on_every_kind_of_repository(tmp_path, shape, kind, call):
+    prefix, suffix = {**TOLD, **UNTOLD}[shape]
+    _, user, fork, _ = KINDS[kind]
+    out = run(prefix + CALLS[call] + suffix, clone_of(tmp_path, kind), user=user, fork=fork)
+    if shape in TOLD and (kind, call) in REFUSED_ON_OWN:
+        assert decision(out) == 'deny'
+    else:
+        assert decision(out) is None
+        if shape in UNTOLD and (kind, call) in REFUSED_ON_OWN:
+            assert context(out)
+
+
+def test_the_table_has_the_rows_it_claims():
+    assert len(ROWS) == (len(TOLD) + len(UNTOLD)) * len(KINDS) * len(CALLS)
+
+
+@pytest.mark.parametrize('form', ['-R {}', '-R{}', '-R={}', '--repo {}', '--repo={}', '-dR {}', '-dR{}'])
+def test_each_form_of_the_repo_flag_reads_both_kinds_of_repository(tmp_path, form):
+    r = clone_of(tmp_path, 'own')
+    flag_own, flag_other = form.format('me/proj'), form.format('other/proj')
+    assert decision(run(f"gh pr create {flag_own} --title t --body '{LONG}'", r)) == 'deny', flag_own
+    assert decision(run(f"gh pr create {flag_other} --title t --body '{LONG}'", r)) is None, flag_other
+
+
+def test_a_pull_request_or_repository_on_a_host_the_hook_does_not_know_is_untold(tmp_path):
+    r = clone_of(tmp_path, 'own')
+    for command in ('gh pr edit https://github.example.com/other/proj/pull/3 --body-file body.md',
+                    'gh pr edit 3 -R github.example.com/me/proj --body-file body.md'):
+        out = run(command, r)
+        assert decision(out) is None and context(out), command
