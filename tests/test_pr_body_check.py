@@ -648,6 +648,12 @@ EXCEPTIONS = {
     'GH_REPO on the line names someone else\'s repository as an SSH address with a fragment': (
         'gh drops the fragment and sends to other/proj; the default branch never read GH_REPO',
         {}, {}, "GH_REPO='git@github.com:other/proj#/me/x' ", '', None, 'false'),
+    '-R names someone else\'s repository as an SSH address whose fragment holds ://': (
+        'gh reads a git@ value as an SSH address and sends to other/proj; the default branch took the owner after the last slash',
+        {}, {}, '', "-R 'git@github.com:other/proj#://x/me/proj'", None, 'false'),
+    'GH_REPO on the line names someone else\'s repository as an SSH address whose query holds ://': (
+        'gh reads a git@ value as an SSH address and sends to other/proj; the default branch never read GH_REPO',
+        {}, {}, "GH_REPO='git@github.com:other/proj?a=://github.com/me/proj' ", '', None, 'false'),
     'an untold line with -R joined to someone else\'s repository': (
         'the untold path reads -R as gh does, so the joined value names other/proj',
         {}, {}, 'cd . && ', '-Rother/proj', None, 'false'),
@@ -845,7 +851,9 @@ def test_a_body_gh_never_sends_is_not_refused(tmp_path, name):
 NAMED_AS_GH_READS = ['https://github.com/other/proj#@github.com/me/proj',
                      'https://github.com/other/proj?u=@github.com/me/proj',
                      'https://github.com//other/proj', 'api.github.com/other/proj',
-                     'git@api.github.com:other/proj.git']
+                     'git@api.github.com:other/proj.git',
+                     'git@github.com:other/proj#://github.com/me/proj',
+                     'git@github.com:other/proj?://github.com/me/proj']
 
 
 @pytest.mark.parametrize('value', NAMED_AS_GH_READS)
