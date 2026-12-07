@@ -480,6 +480,17 @@ TOLD = {
     'negated': ('! ', ''),
     'in a for loop': ('for i in 1; do ', '; done'),
     'on the line after git add': ('git add .\n', ''),
+    'after a word with a hash in it': ('git commit -m fix#12 && ', ''),
+    'on the line after a comment': ('git add . # stage all\n', ''),
+    'after a redirection': ('2>/dev/null ', ''),
+    'after set': ('set -euo pipefail && ', ''),
+    'after unset of another variable': ('unset FOO; ', ''),
+    'after declare of another variable': ('declare -i n=1; ', ''),
+    'after a git variable given to another command': ('GIT_EDITOR=true git commit --amend && ', ''),
+    'with a pager variable': ('GH_PAGER=cat ', ''),
+    'under command': ('command ', ''),
+    'under time': ('time -p ', ''),
+    'under exec': ('exec ', ''),
 }
 UNTOLD = {
     'after cd': ('cd ../theirs && ', ''),
@@ -497,6 +508,9 @@ UNTOLD = {
     'after eval': ('eval cd ../theirs && ', ''),
     'with a git configuration variable': ('GIT_CONFIG_COUNT=1 ', ''),
     'after a git configuration variable is assigned': ('GIT_CONFIG_GLOBAL=x; ', ''),
+    'after unset GH_REPO': ('unset GH_REPO; ', ''),
+    'after declare of GIT_DIR': ('declare -x GIT_DIR=../theirs/.git; ', ''),
+    'with HOME': ('HOME=../theirs ', ''),
 }
 KINDS = {
     'own': ('https://github.com/me/proj.git', 'me', 'false', True),
@@ -567,3 +581,47 @@ def test_a_newline_inside_a_quoted_body_does_not_cut_the_command(tmp_path):
     r = clone_of(tmp_path, 'own')
     long_lines = LONG.replace(', ', ',\n')
     assert decision(run(f"gh pr create --title t --body '{long_lines}'", r)) == 'deny'
+
+
+UNPINNED = 'See https://github.com/me/tool/blob/main/src/a.py#L4\n'
+
+
+@pytest.mark.parametrize('kind', ['own without a template', "someone else's"])
+def test_a_command_continued_on_the_next_line_is_read_whole(tmp_path, kind):
+    r = clone_of(tmp_path, kind)
+    (r / 'unpinned.md').write_text(UNPINNED, encoding='utf-8')
+    assert decision(run('gh pr edit 12 \\\n  --body-file unpinned.md', r)) == 'deny'
+    if kind == 'own without a template':
+        assert decision(run(f"gh pr create \\\n  --title t \\\n  --body '{LONG}'", r)) == 'deny'
+
+
+@pytest.mark.parametrize('kind', ['own without a template', "someone else's"])
+def test_a_hash_inside_a_word_starts_no_comment(tmp_path, kind):
+    r = clone_of(tmp_path, kind)
+    (r / 'unpinned.md').write_text(UNPINNED, encoding='utf-8')
+    assert decision(run('git commit -m fix#12 && gh pr edit 12 --body-file unpinned.md', r)) == 'deny'
+    verified = "git commit -m fix#12 && gh pr edit 12 --body '## Verified\n\nIt works.'"
+    assert decision(run(verified, r)) == 'deny'
+
+
+def test_the_last_repo_flag_names_the_receiving_repository_whichever_its_form(tmp_path):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(f"gh pr create --repo me/proj -R other/proj --title t --body '{LONG}'", r)) is None
+    assert decision(run('gh pr edit 12 --repo me/proj -R other/proj --body-file body.md', r)) is None
+    assert decision(run('gh pr edit 12 -R other/proj --repo me/proj --body-file body.md', r)) == 'deny'
+
+
+@pytest.mark.parametrize('url', ['ssh://git@github.com:22/other/proj.git', 'https://github.com:443/other/proj.git'])
+def test_a_remote_with_a_port_is_read_as_its_repository(tmp_path, url):
+    r = someone_elses_target(tmp_path)
+    add_remote(r, 'upstream', url)
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) is None
+    assert decision(run('gh pr edit 12 --body-file body.md', r)) is None
+
+
+def test_a_default_on_a_remote_of_another_host_is_untold(tmp_path):
+    r = someone_elses_target(tmp_path)
+    add_remote(r, 'theirs', 'https://ghe.example.com/other/proj.git')
+    subprocess.run(['git', '-C', str(r), 'config', 'remote.theirs.gh-resolved', 'base'], check=True)
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) != 'deny'
+    assert decision(run('gh pr edit 12 --body-file body.md', r)) != 'deny'
