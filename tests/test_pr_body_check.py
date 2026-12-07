@@ -527,6 +527,8 @@ UNTOLD = {
     'with GH_REPO in lower case': ('gh_repo=other/proj ', ''),
     'after an alias': ("shopt -s expand_aliases; alias gh='GH_REPO=other/proj gh'\n", ''),
     'in a subshell': ('(cd sub && make) && ', ''),
+    'after gh repo set-default': ('gh repo set-default other/proj && ', ''),
+    'after git remote set-url': ('git remote set-url origin https://github.com/other/proj.git && ', ''),
 }
 KINDS = {
     'own': ('https://github.com/me/proj.git', 'me', 'false', True),
