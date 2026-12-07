@@ -392,3 +392,49 @@ def test_a_repo_flag_given_as_a_url_is_read_as_gh_reads_it(tmp_path):
     r = someone_elses_target(tmp_path)
     for flag in ('https://github.com/me/proj.git', 'git@github.com:me/proj.git', 'github.com/me/proj'):
         assert decision(run(f'gh pr edit 12 -R {flag} --body-file body.md', r)) == 'deny', flag
+
+
+def add_remote(r, name, url):
+    subprocess.run(['git', '-C', str(r), 'remote', 'add', name, url], check=True)
+
+
+def test_a_pull_request_url_counts_only_as_the_pull_request_edit_is_given(tmp_path):
+    r = someone_elses_target(tmp_path)
+    add_remote(r, 'upstream', 'https://github.com/other/proj.git')
+    assert decision(run(f"gh pr create --title https://github.com/me/proj/pull/3 --body '{LONG}'", r)) is None
+    assert decision(run('gh pr edit 7 --title https://github.com/me/proj/pull/3 --body-file body.md', r)) is None
+
+
+def test_a_pull_request_url_after_the_flags_or_over_http_names_the_receiving_repository(tmp_path):
+    r = someone_elses_target(tmp_path)
+    assert decision(run('gh pr edit --body-file body.md https://github.com/other/proj/pull/3', r)) is None
+    assert decision(run('gh pr edit http://github.com/other/proj/pull/1 --body-file body.md', r)) is None
+
+
+def test_a_command_that_moves_or_sets_gh_repo_before_gh_leaves_the_receiving_repository_untold(tmp_path):
+    r = someone_elses_target(tmp_path)
+    add_remote(r, 'upstream', 'https://github.com/other/proj.git')
+    subprocess.run(['git', '-C', str(r), 'config', 'remote.origin.gh-resolved', 'base'], check=True)
+    for prefix in ('export GH_REPO=other/proj && ', 'GH_REPO=me/proj; ', 'cd ../theirs && '):
+        out = run(f"{prefix}gh pr create --title t --body '{LONG}'", r)
+        assert decision(out) is None and context(out), prefix
+        assert decision(run(f'{prefix}gh pr edit 12 --body-file body.md', r)) is None, prefix
+
+
+def test_two_defaults_leave_the_receiving_repository_untold(tmp_path):
+    r = someone_elses_target(tmp_path)
+    add_remote(r, 'upstream', 'https://github.com/other/proj.git')
+    subprocess.run(['git', '-C', str(r), 'config', 'remote.origin.gh-resolved', 'base'], check=True)
+    subprocess.run(['git', '-C', str(r), 'config', 'remote.upstream.gh-resolved', 'base'], check=True)
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) is None
+
+
+def test_remote_names_are_matched_without_regard_to_case_as_gh_sorts_them(tmp_path):
+    r = someone_elses_target(tmp_path)
+    add_remote(r, 'Upstream', 'https://github.com/other/proj.git')
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) is None
+
+
+def test_the_repo_flag_closing_a_group_of_short_flags_is_read(tmp_path):
+    r = someone_elses_target(tmp_path)
+    assert decision(run(f"gh pr create -dR other/proj --title t --body '{LONG}'", r)) is None
