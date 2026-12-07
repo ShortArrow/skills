@@ -59,7 +59,7 @@ VERIFIED = re.compile(r'^#{1,6}\s*(.*\b(?:verified|verification|confirmed)\b.*|.
 HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
-REMOTE = re.compile(r'(?:^|//|@)(?:www\.)?github\.com(?::\d+)?[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$', re.I)
+REMOTE = re.compile(r'(?:^|//|@)(?:www\.|ssh\.)?github\.com(?::\d+)?[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$', re.I)
 PULL_URL = re.compile(r'^https?://([^/\s]+)/([^/\s]+)/([^/\s]+)/pull/\d+', re.I)
 GITHUB_HOSTS = ('github.com', 'www.github.com')
 VALUE_LETTERS = 'aBbFHlmprRTt'
@@ -78,12 +78,15 @@ BASH_BUILTINS = ('.', ':', '[', 'alias', 'bg', 'bind', 'break', 'builtin', 'call
 HARMLESS_BUILTINS = (':', '[', 'bg', 'break', 'caller', 'continue', 'dirs', 'disown', 'echo', 'exit', 'false',
                      'fg', 'help', 'kill', 'logout', 'pwd', 'return', 'shift', 'suspend', 'test', 'times', 'true',
                      'type', 'ulimit', 'umask', 'wait')
-HARMLESS_SUBCOMMANDS = {
-    'git': ('add', 'commit', 'push', 'pull', 'fetch', 'diff', 'status', 'log', 'show', 'restore', 'switch',
-            'checkout', 'stash', 'rm', 'mv', 'reset', 'branch', 'tag', 'merge', 'blame', 'grep'),
-    'gh': ('pr', 'issue', 'run', 'workflow', 'release', 'search', 'browse', 'status', 'api'),
-}
-HARMLESS_PROGRAMS = ('ls', 'cat', 'head', 'tail', 'grep', 'wc', 'sort', 'uniq', 'diff', 'date', 'sleep')
+HARMLESS_GIT = ('add', 'commit', 'push', 'pull', 'fetch', 'diff', 'status', 'log', 'show', 'restore', 'switch',
+                'checkout', 'stash', 'rm', 'mv', 'reset', 'branch', 'tag', 'merge')
+HARMLESS_GIT_OPTIONS = ('-m', '-a', '-am', '--amend', '--no-edit', '-A', '--all', '-u', '--set-upstream', '-q',
+                        '--quiet', '-s', '--short', '--stat', '--cached', '--staged', '-v', '--verbose', '-p',
+                        '--patch', '-n', '--oneline', '-f', '--force-with-lease', '-b', '-c', '-d', '-D', '--hard',
+                        '--soft', '--no-verify', '--')
+HARMLESS_GH = {'pr': ('view', 'list', 'status', 'checks', 'diff', 'create', 'edit', 'comment'),
+               'issue': ('view', 'list', 'status', 'create', 'comment')}
+HARMLESS_PROGRAMS = ('ls', 'cat', 'wc', 'sleep')
 HARMLESS_VARIABLES = ('GH_PAGER', 'GH_EDITOR', 'GH_BROWSER', 'GH_DEBUG', 'GH_PROMPT_DISABLED',
                       'GH_NO_UPDATE_NOTIFIER', 'GH_SPINNER_DISABLED', 'GIT_EDITOR', 'GIT_PAGER',
                       'GIT_TERMINAL_PROMPT')
@@ -91,9 +94,10 @@ HARMLESS_VARIABLES = ('GH_PAGER', 'GH_EDITOR', 'GH_BROWSER', 'GH_DEBUG', 'GH_PRO
 
 def redirecting(name):
     """Whether a variable may change which repository, host, account or configuration gh or
-    git reads: HOME, XDG_CONFIG_HOME, and every GH_ and GIT_ variable but a pager, an editor,
-    a browser, a prompt or a debug switch."""
-    return (name in ('HOME', 'XDG_CONFIG_HOME')
+    git reads: the home and configuration directories, a GitHub token, and every GH_ and GIT_
+    variable but a pager, an editor, a browser, a prompt or a debug switch."""
+    return (name in ('HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'GITHUB_TOKEN',
+                     'GITHUB_ENTERPRISE_TOKEN')
             or name.startswith(('GH_', 'GIT_')) and name not in HARMLESS_VARIABLES)
 
 
@@ -133,6 +137,22 @@ def unquoted_operators(text):
     return runs + [run] if run else runs
 
 
+def continuations_only(command):
+    """Whether every backslash in command is outside quotes and right before a newline, the
+    one place every bash reads it as joining two lines."""
+    quote = None
+    for at, char in enumerate(command):
+        if quote:
+            quote = None if char == quote else quote
+            if char == '\\':
+                return False
+        elif char in '"\'':
+            quote = char
+        elif char == '\\' and command[at + 1:at + 2] != '\n':
+            return False
+    return True
+
+
 def recognised_commands(command):
     """The simple commands of command, each as (assignments, words), or None where the line
     holds a form the hook does not model.
@@ -143,7 +163,9 @@ def recognised_commands(command):
     comment, a redirection, a subshell, a background &, a quoted word made only of operator
     characters, an assignment in a form the shell spells otherwise, or a variable gh reads
     written in another case) makes the line unrecognised."""
-    text = command.replace('\\\r\n', '').replace('\\\n', '')
+    if not continuations_only(command):
+        return None
+    text = command.replace('\\\n', '')
     if any(char in text for char in '$\\`') or comments_removed(text) != text:
         return None
     lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
@@ -186,22 +208,40 @@ def recognised_commands(command):
 def moves(assignments, words):
     """Whether a simple command run before gh may change which repository gh reads.
 
-    Nothing moves only where the hook can vouch for it: a command that assigns no
-    redirecting variable, a bash builtin in HARMLESS_BUILTINS, a `for` loop over a variable
-    that does not redirect, a program in HARMLESS_PROGRAMS, or git or gh with a subcommand in
-    HARMLESS_SUBCOMMANDS written straight after it. Everything else may move the directory,
-    the environment, the remotes or the account (cd, export, jobs -x, env, xargs, sed on the
-    git configuration, git -c with an alias), so it moves. Assignments before a command are
-    that command's alone."""
+    Nothing moves only where the hook can vouch for it: an assignment alone of a variable
+    that does not redirect, a bash builtin in HARMLESS_BUILTINS, a `for` loop over a variable
+    that does not redirect, a program in HARMLESS_PROGRAMS with no option, git with a
+    subcommand in HARMLESS_GIT straight after it and only HARMLESS_GIT_OPTIONS, or gh with a
+    pair in HARMLESS_GH. Everything else may move the directory, the environment, the
+    remotes or the account (cd, export, jobs -x, env, xargs, sort -o, git -c, git fetch
+    --upload-pack, an editor assigned to git), so it moves."""
     if not words:
         return any(map(redirecting, assignments))
+    if assignments:
+        return True
     if words[0] in BASH_BUILTINS:
         return words[0] not in HARMLESS_BUILTINS
     if words[0] == 'for':
         return len(words) < 2 or redirecting(words[1].upper())
-    if words[0] in HARMLESS_SUBCOMMANDS:
-        return words[1:2] == [] or words[1] not in HARMLESS_SUBCOMMANDS[words[0]]
-    return words[0] not in HARMLESS_PROGRAMS
+    if words[0] == 'git':
+        return words[1:2] == [] or words[1] not in HARMLESS_GIT or not harmless_git_options(words[2:])
+    if words[0] == 'gh':
+        return words[1:2] == [] or words[2:3] == [] or words[2] not in HARMLESS_GH.get(words[1], ())
+    return words[0] not in HARMLESS_PROGRAMS or any(word.startswith('-') for word in words[1:])
+
+
+def harmless_git_options(words):
+    """Whether every option in a git subcommand's words is in HARMLESS_GIT_OPTIONS; the word
+    after -m is its message."""
+    after_message = False
+    for word in words:
+        if after_message:
+            after_message = False
+        elif word.startswith('-'):
+            if word not in HARMLESS_GIT_OPTIONS:
+                return False
+            after_message = word in ('-m', '-am')
+    return True
 
 
 def whole_line_calls(command):
@@ -241,7 +281,8 @@ def gh_pr_calls(command):
             told = (not any(redirecting(name) and name != 'GH_REPO' for name in assignments)
                     and not any(moves(*earlier) for earlier in commands[:index]))
             calls.append((words[2], words[3:], assignments if told else None))
-    return calls or [(*call, None) for call in whole_line_calls(command)]
+    whole = whole_line_calls(command)
+    return calls if calls and len(calls) >= len(whole) else [(*call, None) for call in whole]
 
 
 def read_flags(args):

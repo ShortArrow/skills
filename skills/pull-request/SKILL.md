@@ -101,16 +101,17 @@ with a terminal and no default,
 it takes the one repository the remotes and their parents make,
 and stops to ask for a default when they make more than one.
 The hook tells the receiving repository only for a command line made of plain words,
-quotes with no `$` in them, backslash-newlines, the separators `&&`,
-`||`, `;`, `|` and newline,
-and the words that open and close a compound command,
+quotes with no `$` or backslash in them,
+a backslash only right before a newline, the separators `&&`, `||`, `;`,
+`|` and newline, and the words that open and close a compound command,
 where `gh` is the command word,
-no variable that may redirect it is assigned for it (`HOME`, `XDG_CONFIG_HOME`, or a `GH_` or `GIT_` variable other than `GH_REPO` and the pager, editor, browser, prompt and debug ones),
-and every earlier command is one the hook can vouch for:
+no variable that may redirect it is assigned for it (the home and configuration directories, a GitHub token, or a `GH_` or `GIT_` variable other than `GH_REPO` and the pager, editor, browser, prompt and debug ones),
+and every earlier command is one the hook can vouch for,
+with no assignment before it:
 a bash builtin that cannot move the directory or the environment,
-`git` or `gh` with a subcommand that rewrites no remote,
-default or account written straight after it,
-or one of a few programs that only read.
+`git` with a subcommand that rewrites no remote written straight after it and only options that write no file and run no program,
+`gh pr` or `gh issue` with a subcommand that only reads or posts,
+or one of a few programs that only read, with no option.
 A word in another command's arguments or in quoted text,
 such as a commit message, changes nothing,
 and every `gh pr create` or `gh pr edit` in the line is judged.
