@@ -478,7 +478,6 @@ TOLD = {
     'in a brace group': ('{ ', '; }'),
     'in an if': ('if true; then ', '; fi'),
     'negated': ('! ', ''),
-    'in a for loop': ('for i in 1; do ', '; done'),
     'on the line after git add': ('git add .\n', ''),
     'after a word with a hash in it': ('git commit -m fix#12 && ', ''),
     'after git push setting its upstream': ('git commit -am x && git push -u origin HEAD && ', ''),
@@ -537,6 +536,12 @@ UNTOLD = {
     'after a backslash-CR-LF': ('echo \\\r\ncd ../theirs\n', ''),
     'with APPDATA': ('APPDATA=C:/x ', ''),
     'with GITHUB_TOKEN': ('GITHUB_TOKEN=x ', ''),
+    'in a for loop': ('for i in 1; do ', '; done'),
+    'in a loop that moves after gh': ('for i in 1 2; do ', '; cd ../theirs; done'),
+    'in a while loop': ('while true; do ', ' && break; cd ../theirs; done'),
+    'before a pipe': ('', ' | git remote add upstream https://github.com/other/proj.git'),
+    'with a carriage return inside an assignment': ('FOO=1\rGH_REPO=other/proj ', ''),
+    'after git mv into the git directory': ('git mv -f evil.cfg .git/config ; ', ''),
     'after a name reference': ('declare -n r=GIT_DIR; export r=../theirs/.git; ', ''),
     'with GH_REPO in lower case': ('gh_repo=other/proj ', ''),
     'after an alias': ("shopt -s expand_aliases; alias gh='GH_REPO=other/proj gh'\n", ''),
@@ -619,6 +624,9 @@ EXCEPTIONS = {
     'the user\'s own fork without a template, guessed from origin': (
         "a pull request from a fork's clone is usually meant for its parent, someone else's repository",
         {}, {}, '', '', None, 'true'),
+    'an upstream remote with an upper-case host points at someone else\'s repository': (
+        'gh reads the host without regard to case and takes upstream; the default branch matched github.com only in lower case',
+        {'upstream': 'https://GitHub.com/other/proj.git'}, {}, '', '', None, 'false'),
     'an untold line with -R joined to someone else\'s repository': (
         'the untold path reads -R as gh does, so the joined value names other/proj',
         {}, {}, 'cd . && ', '-Rother/proj', None, 'false'),
@@ -730,6 +738,49 @@ def test_a_wrapped_gh_call_is_judged_beside_a_plain_one(tmp_path):
     assert decision(run(command, r)) == 'deny'
 
 
+def test_a_wrapped_gh_call_beside_a_glued_plain_one_is_judged(tmp_path):
+    r = clone_of(tmp_path, "someone else's")
+    (r / 'ok.md').write_text('Fixes #3.\n', encoding='utf-8')
+    command = f"command gh pr create --title t --body '{UNPINNED.strip()}' ;gh pr edit 1 --body-file ok.md"
+    assert decision(run(command, r)) == 'deny'
+
+
+def configured(r, remotes, config):
+    for remote, url in remotes.items():
+        add_remote(r, remote, url)
+    for key, value in config.items():
+        subprocess.run(['git', '-C', str(r), 'config', key, value], check=True)
+    return r
+
+
+IGNORED_DEFAULTS = {
+    'on a remote of another host': ({'lab': 'https://gitlab.com/other/proj.git'}, {'remote.lab.gh-resolved': 'other/proj'}),
+    'on a remote whose name has a dot': ({'my.fork': THEIRS}, {'remote.my.fork.gh-resolved': 'base'}),
+    'on a remote with no address': ({}, {'remote.gone.gh-resolved': 'other/proj'}),
+}
+
+
+@pytest.mark.parametrize('name', list(IGNORED_DEFAULTS))
+def test_a_default_gh_ignores_is_ignored(tmp_path, name):
+    r = configured(clone_of(tmp_path, 'own without a template'), *IGNORED_DEFAULTS[name])
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) == 'deny'
+
+
+def test_a_default_written_with_its_host_names_the_receiving_repository(tmp_path):
+    r = configured(clone_of(tmp_path, 'own'), {}, {'remote.origin.gh-resolved': 'github.com/other/proj'})
+    assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) != 'deny'
+
+
+@pytest.mark.parametrize('remotes,config,flag', [
+    ({'mine': 'https://github.com/me/proj2.git'},
+     {'remote.origin.gh-resolved': 'base', 'remote.mine.gh-resolved': 'base'}, ''),
+    ({}, {}, '-R ghe.example.com/me/proj'),
+])
+def test_where_the_receiving_repository_is_untold_the_default_branch_rule_holds(tmp_path, remotes, config, flag):
+    r = configured(clone_of(tmp_path, 'own without a template'), remotes, config)
+    assert decision(run(f"gh pr create {flag} --title t --body '{LONG}'".replace('  ', ' '), r)) == 'deny'
+
+
 def test_a_remote_on_ssh_github_com_is_read_as_github(tmp_path):
     r = repo(tmp_path, url='git@ssh.github.com:me/proj.git')
     assert decision(run(f"gh pr create --title t --body '{LONG}'", r)) == 'deny'
@@ -740,6 +791,9 @@ BODY_NEVER_SENT = {
     'a second --body replaces the long one': (
         'gh keeps the last --body, so the long one is never sent',
         f"gh pr create --title t --body '{LONG}' --body ok"),
+    'a second --body replaces the unpinned link on edit': (
+        'gh keeps the last --body, so the link is never sent',
+        "gh pr edit 1 --body 'See https://github.com/me/tool/blob/main/src/a.py#L4' --body ok"),
     'the long create is only an argument of echo': (
         'echo prints the words; gh never runs that create',
         f"echo gh pr create --title t --body '{LONG}'; gh pr edit 1 --body ok"),
