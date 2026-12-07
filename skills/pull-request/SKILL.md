@@ -101,18 +101,22 @@ with a terminal and no default,
 it takes the one repository the remotes and their parents make,
 and stops to ask for a default when they make more than one.
 The hook does not tell the receiving repository where `gh` may read another one than it would:
-`gh` run under another command such as `env` or `nice`,
-a `GH_` or `GIT_` variable other than `GH_REPO` assigned for it,
-an earlier command that is `cd`, `pushd`, `popd`, `source`, `.`,
-`export`, `declare`, `typeset`, `set`, `unset` or `eval`,
-also behind `builtin` or `command`,
-or that assigns a `GH_` or `GIT_` variable,
-a host other than github.com, or two defaults.
-`gh` inside a brace group, an `if`,
-a loop or after `!` is read as `gh` alone.
+`gh` run under a command other than `command` or `exec`,
+such as `env` or `nice`,
+a variable that may redirect `gh` assigned for it (`HOME`, `XDG_CONFIG_HOME`, or a `GH_` or `GIT_` variable other than `GH_REPO` and the pager, editor, browser, prompt and debug ones),
+an earlier command that is `cd`, `pushd`, `popd`, `source`,
+`.` or `eval`, also behind `builtin` or `command`, one that exports,
+declares or unsets such a variable or `GH_REPO`,
+or one that only assigns one, a host other than github.com,
+or two defaults.
+`gh` inside a brace group, an `if`, a loop, after `!` or `time`,
+or after a redirection is read as `gh` alone,
+and a comment or a backslash-newline is read as the shell reads it.
 Only the word in command position is read,
-so a word in an argument or in quoted text, such as a commit message,
-changes nothing.
+and the arguments of `export`, `declare`, `typeset`, `local`,
+`readonly` and `unset`,
+so a word in another command's arguments or in quoted text,
+such as a commit message, changes nothing.
 A repository of the user's own found among those remotes counts as owned only when GitHub says it is not a fork,
 since a pull request from a fork's clone is usually meant for its parent,
 someone else's repository.
