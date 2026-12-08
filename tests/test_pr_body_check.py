@@ -194,6 +194,22 @@ def test_a_pull_request_url_copied_with_a_tab_or_an_anchor_is_where_gh_sends(tmp
     assert decision(out) is None
 
 
+def test_a_gh_call_continued_over_lines_with_backslashes_is_read_whole(tmp_path):
+    r = repo(tmp_path, url='https://github.com/me/proj.git')
+    out = run(f"gh pr create \\\n  --title t \\\n  --body '{LONG}'", r)
+    assert decision(out) == 'deny'
+
+
+@pytest.mark.parametrize('origin, exported, refused', [
+    ('https://github.com/me/proj.git', 'other/proj', False),
+    ('https://github.com/other/proj.git', 'me/proj', True),
+])
+def test_gh_repo_exported_earlier_on_the_line_is_where_gh_sends(tmp_path, origin, exported, refused):
+    r = repo(tmp_path, url=origin, template=TEMPLATE)
+    out = run(f"export GH_REPO={exported} && gh pr create --title t --body '{LONG}'", r)
+    assert (decision(out) == 'deny') == refused
+
+
 def test_a_body_built_by_the_shell_gets_context_not_a_refusal(tmp_path):
     r = repo(tmp_path)
     command = "gh pr create --title t --body \"$(cat <<'EOF'\nSee https://github.com/me/tool/blob/main/a.py\nEOF\n)\""
