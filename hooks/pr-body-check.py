@@ -7,18 +7,16 @@ verified, confirmed or 検証 that the clone's template does not have.
 Refused on the small scale only: a first body over 120 characters on `gh pr create`, and,
 where the template has headings, a heading it does not have, more than one paragraph before
 the first heading or in a body with none, and a heading with nothing under it. The scale is
-small when the repository gh sends to is the signed-in gh user's own and GitHub does not
-record it as a fork, and either
-  - every repository named anywhere on the line outside the body (after -R, --repo or
-    GH_REPO=, or in a pull request URL), GH_REPO from the environment, and every github.com
-    remote and default is the user's too, and GitHub records it as not a fork; or
-  - the clone has no template, the owner after -R or --repo, else of the upstream remote,
-    else of origin, is the user, and GitHub does not answer that it is a fork.
+small when the repository gh sends to is the signed-in gh user's own and GitHub records it as
+not a fork. Where GitHub cannot be asked, the rule before the fork lookup stands: no template,
+and the owner after -R or --repo, else of the upstream remote, else of origin, is the user.
+
 The repository gh sends to is read from the gh call's words as gh reads them: a pull request
 URL, -R or --repo, GH_REPO= in front of gh or from the environment, the default, then the
-remotes named upstream, github and origin. Where the small scale cannot be told, what it would
-refuse comes as context, and so does a body the shell builds. Reading the remotes, the login
-and the fork lookup share LOOKUP_SECONDS, below the client's hook timeout.
+remotes named upstream, github and origin, the order gh's remote resolver ranks them in.
+Where the small scale cannot be told, what it would refuse comes as context, and so does a
+body the shell builds. Reading the remotes, the login and the fork lookup share
+LOOKUP_SECONDS, below the client's hook timeout.
 
 Reads the hook input on stdin; prints a deny verdict, a context, or nothing. Tests replace the
 lookups with PR_BODY_CHECK_GH_USER and PR_BODY_CHECK_FORK ('true', 'false', '' unreadable).
@@ -40,7 +38,6 @@ HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 LIST_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
-NAMED = re.compile(r"""(?<![\w-])(?:--repo|-[A-Za-z]*R|GH_REPO)['"]?(?:=|\s+)?['"]?([^\s'"]*)""")
 PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+""", re.I)
 ASSIGNMENT = re.compile(r'(?:^|[;&|(])(\w+)=([^;&|]*)$')
 GITHUB_HOSTS = ('github.com', 'www.github.com', 'ssh.github.com')
@@ -154,16 +151,6 @@ def repository(value):
     return parts[0], parts[1][:-len('.git')] if parts[1].endswith('.git') else parts[1]
 
 
-def named(command, body):
-    """The repository-like values (with a slash) the line names outside the body, and GH_REPO
-    from the environment; None for each that names no github.com repository."""
-    text = command.replace(body, ' ') if body else command
-    values = [found.group(1) for found in NAMED.finditer(text)]
-    values += [found.group(0) for found in PULL_URL.finditer(text)]
-    values += [os.environ['GH_REPO']] if os.environ.get('GH_REPO') else []
-    return [repository(value) for value in values if '/' in value]
-
-
 def remotes(cwd):
     """[(name, repository)] for the clone's github.com remotes, a push URL under "<name> push",
     and a default `gh repo set-default` chose first under "default", read within a quarter of
@@ -199,7 +186,7 @@ def destination(args, before, found):
     return next((remote[name] for name in ('default', 'upstream', 'github', 'origin') if name in remote), None)
 
 
-def small(call, command, body, cwd, template):
+def small(call, cwd, template):
     """Whether the small-scale rules apply: see the module's docstring."""
     _, args, before = call
     start_clock()
@@ -212,12 +199,10 @@ def small(call, command, body, cwd, template):
 
     named_owner = option(args, '-R', '--repo')
     earlier = repository(named_owner) if named_owner is not None else dict(found).get('upstream', dict(found).get('origin'))
-    everything = all(mine(r) for r in named(command, body) + [r for _, r in found])
-    earlier_rule = template is None and mine(earlier)
-    if not mine(to) or not (everything or earlier_rule):
+    if not mine(to):
         return False
     fork = is_fork(*to)
-    return fork is False and (everything or earlier_rule) or fork is None and earlier_rule
+    return fork is False or fork is None and template is None and mine(earlier)
 
 
 def template_of(cwd):
@@ -364,7 +349,7 @@ def verdict(payload):
         small_rules.append(f'the first body is {len(body.strip())} characters; on a small repository open the draft '
                            f'with at most {FIRST_BODY_LIMIT} (the one thing the diff cannot say, or the issue it closes), '
                            'then put the full body in with gh pr edit --body-file')
-    if small_rules and small(call, command, body, cwd, template):
+    if small_rules and small(call, cwd, template):
         found.extend(small_rules)
     elif small_rules and not found:
         return note('the receiving repository is not known to be the user\'s own and not a fork; on a small '
