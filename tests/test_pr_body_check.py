@@ -194,6 +194,8 @@ KINDS = {
     'own without a template, fork unknown': (MINE, (), (), 'me', '', None, 'unknown'),
     'fork with an upstream remote': (MINE, (('upstream', THEIRS),), (), 'me', 'true', None, 'other'),
     'own with a remote named github that is someone else\'s': (MINE, (('github', THEIRS),), (), 'me', 'false', None, 'other'),
+    'own with upstream someone else\'s and the default on the user\'s own': (
+        MINE, (('upstream', THEIRS),), (('remote.upstream.gh-resolved', 'me/proj'),), 'me', 'false', TEMPLATE, 'own'),
     'own with a default on someone else\'s': (
         MINE, (('theirs', THEIRS),), (('remote.theirs.gh-resolved', 'base'),), 'me', 'false', None, 'other'),
     'someone else\'s': (THEIRS, (), (), 'me', 'false', TEMPLATE, 'other'),
@@ -208,6 +210,8 @@ SHAPES = {
     'after git add, commit and push': ("git add . && git commit -m 'x' && git push -u origin HEAD && ", '', None, None, None),
     '-R naming the user\'s own': ('', '-R me/proj', None, 'own', 'me'),
     '--repo= naming the user\'s own': ('', '--repo=me/proj', None, 'own', 'me'),
+    '-R joined to the user\'s own': ('', '-Rme/proj', None, 'own', None),
+    '-R= naming the user\'s own': ('', '-R=me/proj', None, 'own', None),
     '-R naming someone else\'s': ('', '-R other/proj', None, 'other', 'other'),
     '--repo naming someone else\'s': ('', '--repo other/proj', None, 'other', 'other'),
     '-R joined to someone else\'s': ('', '-Rother/proj', None, 'other', None),
@@ -247,13 +251,6 @@ def sends_to(kind, shape):
     if named == 'own':
         return {'true': 'fork', 'false': 'own', '': 'unknown'}[fork]
     return KINDS[kind][6]
-
-
-def nothing_else_named(kind, shape):
-    """Whether every repository the line and the clone's remotes name is the user's own."""
-    origin, remotes, _, user, _, _, _ = KINDS[kind]
-    prefix, words, gh_repo, _, _ = SHAPES[shape]
-    return bool(user) and 'other/' not in ' '.join((origin, prefix, words, gh_repo or '', *(u for _, u in remotes)))
 
 
 def earlier_rule_refuses(kind, shape, call):
@@ -296,7 +293,7 @@ def test_every_shape_on_every_kind_of_clone(tmp_path, kind, shape, call):
         assert got == 'deny', 'a rule refused in every repository let the body through'
     elif where in ('other', 'fork'):
         assert got != 'deny', 'a small-scale rule refused a pull request to someone else or from a fork'
-    elif where == 'own' and (call == 'long first body' or KINDS[kind][5]) and nothing_else_named(kind, shape):
+    elif where == 'own' and (call == 'long first body' or KINDS[kind][5]):
         assert got == 'deny', 'a small-scale rule let a pull request to the user\'s own repository through'
     if earlier_rule_refuses(kind, shape, call) and where not in ('other', 'fork'):
         assert got == 'deny', 'the earlier rule refused this, and it goes to the user\'s own repository'
@@ -313,7 +310,8 @@ RELEASED = {
     **{('own fork without a template', s): 'the clone is the user\'s fork, whose pull requests usually go to its parent'
        for s in (*UNNAMED, '-R naming the user\'s own', '--repo= naming the user\'s own',
                  'GH_REPO on the line naming the user\'s own',
-                 '-R naming the user\'s own, GH_REPO in the environment someone else\'s')},
+                 '-R naming the user\'s own, GH_REPO in the environment someone else\'s',
+                 '-R joined to the user\'s own', '-R= naming the user\'s own')},
     **{(k, s): 'gh sends to the repository the line names, someone else\'s'
        for k in ('own fork without a template', 'own without a template, fork unknown',
                  'own with a remote named github that is someone else\'s', 'own with a default on someone else\'s')
