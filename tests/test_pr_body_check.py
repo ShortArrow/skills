@@ -133,6 +133,14 @@ def test_where_the_scale_cannot_be_told_the_small_rules_come_as_context(tmp_path
     assert decision(out) is None and '120' in context(out)
 
 
+def test_where_the_fork_lookup_fails_a_clone_of_someone_elses_sent_to_the_users_own_gets_context(tmp_path):
+    """Without the fork answer, the rule before the lookup stands, and it read the owner from
+    -R, upstream or origin, not from GH_REPO."""
+    r = repo(tmp_path, url='https://github.com/other/proj.git')
+    out = run(f"GH_REPO=me/proj gh pr create --title t --body '{LONG}'", r, fork='')
+    assert decision(out) is None and '120' in context(out)
+
+
 def test_the_lookups_together_stay_within_one_time_limit(monkeypatch):
     """Reading the remotes, the login and the fork lookup share one limit, so slow answers
     cannot outlast the client's hook timeout."""
