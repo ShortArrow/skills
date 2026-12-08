@@ -40,8 +40,8 @@ LIST_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
 PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+(?:[/?#][^\s'"]*)?""", re.I)
-QUOTED_OR_ESCAPED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]""")
-CONTINUATION = re.compile(r'\\\r?\n')
+QUOTED_OR_ESCAPED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\\r?\n|\\[\s\S])*"|\\\r?\n|\\[\s\S]""")
+ESCAPE = re.compile(r'\\(\r?\n|[\s\S])')
 ASSIGNMENT = re.compile(r'(?:^|[;&|(])(\w+)=([^;&|]*)$')
 GITHUB_HOSTS = ('github.com', 'www.github.com', 'ssh.github.com')
 _started = [0.0]
@@ -50,8 +50,11 @@ _started = [0.0]
 def joined(command):
     """command with each backslash-newline removed where the shell removes it: outside single
     quotes, double-quoted text included."""
+    def unescaped(found):
+        return '' if found.group(1).endswith('\n') else found.group(0)
+
     return QUOTED_OR_ESCAPED.sub(
-        lambda m: m.group(0) if m.group(0)[0] == "'" else CONTINUATION.sub('', m.group(0)), command)
+        lambda m: m.group(0) if m.group(0)[0] == "'" else ESCAPE.sub(unescaped, m.group(0)), command)
 
 
 def gh_pr_call(command):
