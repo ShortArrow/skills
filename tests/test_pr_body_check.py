@@ -206,6 +206,16 @@ def test_a_backslash_break_inside_a_single_quoted_body_is_kept(tmp_path):
     assert decision(out) == 'deny'
 
 
+@pytest.mark.parametrize('words, refused', [
+    ("--title \"it's\" \\\n  --body '{LONG}'", True),
+    ("--body \"it's {LONG}\" \\\n  -R other/proj --title 't'", False),
+])
+def test_an_apostrophe_in_double_quotes_before_a_continued_line_is_not_a_single_quote(tmp_path, words, refused):
+    r = repo(tmp_path, url='https://github.com/me/proj.git')
+    out = run('gh pr create ' + words.format(LONG=LONG), r)
+    assert (decision(out) == 'deny') == refused
+
+
 @pytest.mark.parametrize('origin, exported, refused', [
     ('https://github.com/me/proj.git', 'other/proj', False),
     ('https://github.com/other/proj.git', 'me/proj', True),
