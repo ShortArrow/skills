@@ -12,9 +12,9 @@ not a fork. Where GitHub cannot be asked, the rule before the fork lookup stands
 and the owner after -R or --repo, else of the upstream remote, else of origin, is the user.
 
 The repository gh sends to is read from the gh call's words as gh reads them: a pull request
-URL, -R or --repo, GH_REPO= in front of gh, exported earlier on the line or from the
-environment, the default, then the remotes named upstream, github and origin, the order gh's
-remote resolver ranks them in.
+URL, -R or --repo, GH_REPO= in front of gh, exported by a command of its own earlier on the
+line or from the environment, the default, then the remotes named upstream, github and
+origin, the order gh's remote resolver ranks them in.
 Where the small scale cannot be told, what it would refuse comes as context, and so does a
 body the shell builds. Reading the remotes, the login and the fork lookup share
 LOOKUP_SECONDS, below the client's hook timeout.
@@ -82,8 +82,8 @@ def gh_pr_call(command):
                 if not assignment:
                     break
                 before.setdefault(*assignment.groups())
-            exported = [token[len('GH_REPO='):] for word, token in zip(tokens[:i], tokens[1:i])
-                        if word == 'export' and token.startswith('GH_REPO=')]
+            exported = [token[len('GH_REPO='):] for gap, word, token in zip([';'] + tokens, tokens[:i], tokens[1:i])
+                        if gap and not gap.strip(';&|\n') and word == 'export' and token.startswith('GH_REPO=')]
             if exported:
                 before.setdefault('GH_REPO', exported[-1])
             return tokens[i + 2], rest, before
