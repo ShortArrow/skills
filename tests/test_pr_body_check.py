@@ -200,6 +200,12 @@ def test_a_gh_call_continued_over_lines_with_backslashes_is_read_whole(tmp_path)
     assert decision(out) == 'deny'
 
 
+def test_a_backslash_break_inside_a_single_quoted_body_is_kept(tmp_path):
+    r = repo(tmp_path, url='https://github.com/me/proj.git')
+    out = run("gh pr edit 3 --body 'one\\\ntwo'", r)
+    assert decision(out) == 'deny'
+
+
 @pytest.mark.parametrize('origin, exported, refused', [
     ('https://github.com/me/proj.git', 'other/proj', False),
     ('https://github.com/other/proj.git', 'me/proj', True),
