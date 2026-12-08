@@ -216,6 +216,17 @@ def test_an_apostrophe_in_double_quotes_before_a_continued_line_is_not_a_single_
     assert (decision(out) == 'deny') == refused
 
 
+@pytest.mark.parametrize('command, refused', [
+    ("gh pr create \\\r\n  --title t \\\r\n  --body '{LONG}'", True),
+    ("gh pr create --body '{LONG}' \\\r\n  -R other/proj", False),
+    ('gh pr edit 3 --body "line\\\\\nnext"', True),
+])
+def test_a_continued_line_is_joined_where_the_shell_joins_it(tmp_path, command, refused):
+    r = repo(tmp_path, url='https://github.com/me/proj.git')
+    out = run(command.format(LONG=LONG), r)
+    assert (decision(out) == 'deny') == refused
+
+
 @pytest.mark.parametrize('origin, exported, refused', [
     ('https://github.com/me/proj.git', 'other/proj', False),
     ('https://github.com/other/proj.git', 'me/proj', True),
