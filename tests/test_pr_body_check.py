@@ -166,6 +166,16 @@ def test_a_repository_word_the_hook_cannot_read_leaves_the_small_rules_as_contex
     assert decision(out) is None and '120' in context(out)
 
 
+@pytest.mark.parametrize('origin, after, refused', [
+    ('https://github.com/me/proj.git', 'gh repo view -R other/proj', True),
+    ('https://github.com/other/proj.git', 'gh repo view -R me/proj', False),
+])
+def test_a_command_after_a_quoted_body_and_a_semicolon_does_not_decide_where_it_goes(tmp_path, origin, after, refused):
+    r = repo(tmp_path, url=origin)
+    out = run(f"gh pr create --title t --body '{LONG}'; {after}", r)
+    assert (decision(out) == 'deny') == refused
+
+
 def test_a_body_built_by_the_shell_gets_context_not_a_refusal(tmp_path):
     r = repo(tmp_path)
     command = "gh pr create --title t --body \"$(cat <<'EOF'\nSee https://github.com/me/tool/blob/main/a.py\nEOF\n)\""
