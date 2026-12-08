@@ -38,7 +38,7 @@ HEADING = re.compile(r'^#{1,6}\s*(.+?)\s*#*\s*$')
 LIST_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
-PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+""", re.I)
+PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+(?:[/?#][^\s'"]*)?""", re.I)
 ASSIGNMENT = re.compile(r'(?:^|[;&|(])(\w+)=([^;&|]*)$')
 GITHUB_HOSTS = ('github.com', 'www.github.com', 'ssh.github.com')
 _started = [0.0]
@@ -53,14 +53,14 @@ def gh_pr_call(command):
         return None
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|')
-    lexer.whitespace_split = True
-    tokens = list(lexer)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n')
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = ' \t\r', True, ''
+    tokens = list(iter(lexer.get_token, None))
     for i in range(len(tokens) - 2):
         if tokens[i] == 'gh' and tokens[i + 1] == 'pr' and tokens[i + 2] in ('create', 'edit'):
             rest = []
             for token in tokens[i + 3:]:
-                if token in ('&&', '||', ';', '|'):
+                if token and token.strip(';&|\n') == '':
                     break
                 rest.append(token)
             before = {}
