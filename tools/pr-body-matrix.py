@@ -6,20 +6,32 @@ The table is every combination of how the receiving repository is given (origin 
 remote named upstream or github, a default from `gh repo set-default`, -R, --repo, --repo=,
 -Rx, -R=x, GH_REPO= in front of gh, GH_REPO in the environment, an exported GH_REPO, a pull
 request URL), whose it is, whose origin is, GitHub's fork answer (fork, not a fork,
-unreadable), a template with headings or none, a body that breaks a small-scale rule (a long
-first paragraph, a heading the template lacks), the body passed with --body or --body-file,
-create or edit, and the way a person chains the call (alone, after git add, commit and push,
-before another gh command). Where gh sends each row follows gh's order: a URL, -R, GH_REPO,
-the default, then the remotes upstream, github, origin.
+unreadable), the template (with headings, without headings, none), the body (a long first
+paragraph, a heading the template lacks, an empty section, two paragraphs under no heading,
+one that breaks nothing), how the body is passed (--body, -b, --body-file, -F), create or
+edit, and the way a person writes the call (alone, after git add, commit and push, before
+another gh command, continued over lines with a backslash).
 
-The two counts:
-  Y1  the working tree's hook refuses a row gh sends to someone else's repository, or to a
-      repository GitHub records as a fork;
+Each row's expected answer is worked out from its parameters alone, not from either hook:
+  - the small-scale rules a body breaks: over 120 characters on create; where the template
+    has headings, a heading it lacks, an empty section, or more than one paragraph under no
+    heading;
+  - where gh sends, in gh's order: a URL, -R or --repo, GH_REPO, the default, then the
+    remotes upstream, github, origin;
+  - the rule before this change's owner: the value after `-R `, `--repo ` or `--repo=`, else
+    the upstream remote's, else origin's;
+  - refused when the body breaks a rule and gh sends to the user's own repository that GitHub
+    answers is not a fork, or, where the fork answer is unreadable, when gh sends to the
+    user's own, the earlier owner is the user, and there is no template; context otherwise.
+
+The three counts:
+  Y1  the working tree's hook refuses a row whose expected answer is context or nothing;
   Y2  the ref's hook refuses a row gh sends to the user's own repository that GitHub does not
-      record as a fork, and the working tree's hook does not.
+      record as a fork, and the working tree's hook does not;
+  Y3  the working tree's hook does not refuse a row whose expected answer is a refusal.
 The login and the fork answer are fixed with PR_BODY_CHECK_GH_USER and PR_BODY_CHECK_FORK, as
-the tests fix them; the clones are real, made in a temporary folder. Exits 1 when either count
-is not 0, and prints the first rows of each.
+the tests fix them; the clones are real, made in a temporary folder. Exits 1 when any count is
+not 0, and prints the first rows of each.
 """
 import importlib.util
 import itertools
@@ -30,16 +42,27 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 HOOK = 'hooks/pr-body-check.py'
-TEMPLATE = '## Why\n\n## When the change shows\n'
-BODIES = {
-    'long first body': 'This body explains every file the diff touches, one by one, and then repeats '
-                       'it again for good measure, padding past the limit.',
-    'heading the template lacks': '## Summary\n\nIt changes a.py.\n',
+TEMPLATES = {
+    'headings': '## Why\n\n## When the change shows\n',
+    'no headings': 'Say why the change is needed.\n',
+    'none': None,
 }
+LONG = ('This body explains every file the diff touches, one by one, and then repeats '
+        'it again for good measure, padding past the limit.')
+# name: (text, rules it breaks: 'long' needs create, the others need a template with headings)
+BODIES = {
+    'long first body': (LONG, {'long'}),
+    'heading the template lacks': ('## Summary\n\nIt changes a.py.\n', {'headings'}),
+    'empty section': ('## Why\n\n## When the change shows\n\nOn a retry.\n', {'headings'}),
+    'two paragraphs under no heading': ('It retries.\n\nOnly on a timeout.\n', {'headings'}),
+    'breaks nothing': ('Closes #1.', set()),
+}
+PASSING = ('--body', '-b', '--body-file', '-F')
 CHAINS = {
-    'alone': ('', ''),
-    'after git add, commit and push': ("git add . && git commit -m 'x' && git push -u origin HEAD && ", ''),
-    'before another gh command': ('', ' && gh pr view --web'),
+    'alone': ('', '', ' '),
+    'after git add, commit and push': ("git add . && git commit -m 'x' && git push -u origin HEAD && ", '', ' '),
+    'before another gh command': ('', ' && gh pr view --web', ' '),
+    'continued with a backslash': ('', '', ' \\\n  '),
 }
 # name: (remotes besides origin, git config, words before gh, words after the subcommand, GH_REPO in the environment)
 GIVEN = {
@@ -57,6 +80,7 @@ GIVEN = {
     'export GH_REPO': ((), (), 'export GH_REPO={d}/proj && ', '', None),
     'pull request URL': ((), (), '', 'https://github.com/{d}/proj/pull/12', None),
 }
+EARLIER_FROM_OPTION = ('-R x', '--repo x', '--repo=x')
 
 
 def load(path, name):
@@ -82,22 +106,25 @@ def clone(folder, origin, remotes, config, template):
         subprocess.run(['git', '-C', path, 'remote', 'add', name, f'https://github.com/{owner}/proj.git'], check=True)
     for key, value in config:
         subprocess.run(['git', '-C', path, 'config', key, value], check=True)
-    if template:
+    if TEMPLATES[template] is not None:
         os.makedirs(os.path.join(path, '.github'))
         with open(os.path.join(path, '.github', 'pull_request_template.md'), 'w', encoding='utf-8') as handle:
-            handle.write(TEMPLATE)
-    for i, body in enumerate(BODIES.values()):
+            handle.write(TEMPLATES[template])
+    for i, (body, _) in enumerate(BODIES.values()):
         with open(os.path.join(path, f'body{i}.md'), 'w', encoding='utf-8') as handle:
             handle.write(body)
     return path
 
 
 def remembered(run):
-    """subprocess.run that answers a repeated git call from memory; the clones do not change."""
+    """subprocess.run that answers a repeated call from memory; the clones do not change.
+
+    The key holds the arguments and the cwd keyword, so a call that names its folder only
+    through cwd is not answered with another folder's result."""
     seen = {}
 
     def call(args, *rest, **kwargs):
-        key = tuple(args)
+        key = (tuple(args), kwargs.get('cwd'))
         if key not in seen:
             seen[key] = run(args, *rest, **kwargs)
         return seen[key]
@@ -106,8 +133,8 @@ def remembered(run):
 
 def rows():
     for given, origin, d, fork, template, body, passing, sub, chain in itertools.product(
-            GIVEN, ('me', 'other'), ('me', 'other'), ('true', 'false', ''), (True, False),
-            BODIES, ('--body', '--body-file'), ('create', 'edit'), CHAINS):
+            GIVEN, ('me', 'other'), ('me', 'other'), ('true', 'false', ''), TEMPLATES,
+            BODIES, PASSING, ('create', 'edit'), CHAINS):
         if given == 'origin alone' and d != origin or given == 'pull request URL' and sub == 'create':
             continue
         yield given, origin, d, fork, template, body, passing, sub, chain
@@ -115,11 +142,28 @@ def rows():
 
 def command(given, d, body, passing, sub, chain):
     _, _, before, words, _ = GIVEN[given]
-    head, tail = CHAINS[chain]
-    target = '' if sub == 'create' else ('' if given == 'pull request URL' else '12')
-    carried = f"--body '{BODIES[body]}'" if passing == '--body' else f'--body-file body{list(BODIES).index(body)}.md'
-    parts = [f'{head}{before.format(d=d)}gh pr {sub}', target, words.format(d=d), '--title t', carried]
-    return ' '.join(part for part in parts if part) + tail
+    head, tail, gap = CHAINS[chain]
+    target = '' if sub == 'create' or given == 'pull request URL' else '12'
+    if passing in ('--body', '-b'):
+        carried = f"{passing} '{BODIES[body][0]}'"
+    else:
+        carried = f'{passing} body{list(BODIES).index(body)}.md'
+    parts = [f'{head}{before.format(d=d)}gh pr {sub}', target, words.format(d=d)]
+    return ' '.join(part for part in parts if part) + gap + '--title t ' + carried + tail
+
+
+def expected_refusal(given, origin, d, fork, template, body, sub):
+    """Whether the row must be refused, from its parameters alone (see the module's docstring)."""
+    rules = BODIES[body][1]
+    broken = 'long' in rules and sub == 'create' or 'headings' in rules and template == 'headings'
+    if not broken or d != 'me':
+        return False
+    if fork == 'false':
+        return True
+    if fork == 'true':
+        return False
+    earlier = d if given in EARLIER_FROM_OPTION or given == 'upstream remote' else origin
+    return earlier == 'me' and template == 'none'
 
 
 def decided(hook, command_line, cwd, fork, gh_repo):
@@ -138,7 +182,8 @@ def main():
         clones = os.path.join(folder, 'clones')
         os.makedirs(clones)
         earlier, current = hook_at(ref, folder), load(os.path.join(ROOT, HOOK), 'hook_in_tree')
-        made, total, y1, y2 = {}, 0, [], []
+        made, total = {}, 0
+        found = {'Y1': [], 'Y2': [], 'Y3': []}
         for row in rows():
             given, origin, d, fork, template, body, passing, sub, chain = row
             remotes, config, _, _, gh_repo = GIVEN[given]
@@ -149,17 +194,20 @@ def main():
             env = gh_repo.format(d=d) if gh_repo else None
             before, after = (decided(h, line, made[key], fork, env) for h in (earlier, current))
             total += 1
-            own = d == 'me' and fork != 'true'
-            if not own and after == 'deny':
-                y1.append((row, line))
-            if own and before == 'deny' and after != 'deny':
-                y2.append((row, line))
-    print(f'rows {total}; Y1 (refused for someone else or a fork) {len(y1)}; '
-          f'Y2 (a refusal at {ref} on the user\'s own repository lost) {len(y2)}')
-    for label, found in (('Y1', y1), ('Y2', y2)):
-        for row, line in found[:10]:
+            must = expected_refusal(given, origin, d, fork, template, body, sub)
+            if after == 'deny' and not must:
+                found['Y1'].append((row, line))
+            if d == 'me' and fork != 'true' and before == 'deny' and after != 'deny':
+                found['Y2'].append((row, line))
+            if must and after != 'deny':
+                found['Y3'].append((row, line))
+    print(f'rows {total}; Y1 (refused where context is expected) {len(found["Y1"])}; '
+          f'Y2 (a refusal at {ref} on the user\'s own repository lost) {len(found["Y2"])}; '
+          f'Y3 (not refused where a refusal is expected) {len(found["Y3"])}')
+    for label, cases in found.items():
+        for row, line in cases[:10]:
             print(f'  {label} {row}\n     {line!r}')
-    return 1 if y1 or y2 else 0
+    return 1 if any(found.values()) else 0
 
 
 if __name__ == '__main__':
