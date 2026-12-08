@@ -40,10 +40,18 @@ LIST_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
 PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+(?:[/?#][^\s'"]*)?""", re.I)
-CONTINUED = re.compile(r"('[^']*')|\\\r?\n")
+QUOTED_OR_ESCAPED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]""")
+CONTINUATION = re.compile(r'\\\r?\n')
 ASSIGNMENT = re.compile(r'(?:^|[;&|(])(\w+)=([^;&|]*)$')
 GITHUB_HOSTS = ('github.com', 'www.github.com', 'ssh.github.com')
 _started = [0.0]
+
+
+def joined(command):
+    """command with each backslash-newline removed where the shell removes it: outside single
+    quotes, double-quoted text included."""
+    return QUOTED_OR_ESCAPED.sub(
+        lambda m: m.group(0) if m.group(0)[0] == "'" else CONTINUATION.sub('', m.group(0)), command)
 
 
 def gh_pr_call(command):
@@ -55,7 +63,7 @@ def gh_pr_call(command):
         return None
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
-    lexer = shlex.shlex(CONTINUED.sub(lambda m: m.group(1) or '', command), posix=True, punctuation_chars=';&|\n')
+    lexer = shlex.shlex(joined(command), posix=True, punctuation_chars=';&|\n')
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = ' \t\r', True, ''
     tokens = list(iter(lexer.get_token, None))
     for i in range(len(tokens) - 2):
