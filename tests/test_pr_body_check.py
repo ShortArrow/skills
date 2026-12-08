@@ -245,6 +245,12 @@ def test_gh_repo_exported_earlier_on_the_line_is_where_gh_sends(tmp_path, origin
     assert (decision(out) == 'deny') == refused
 
 
+def test_export_as_another_commands_argument_is_not_read(tmp_path):
+    r = repo(tmp_path, url='https://github.com/me/proj.git')
+    out = run(f"echo export GH_REPO=other/proj && gh pr create --title t --body '{LONG}'", r)
+    assert decision(out) == 'deny'
+
+
 def test_a_body_built_by_the_shell_gets_context_not_a_refusal(tmp_path):
     r = repo(tmp_path)
     command = "gh pr create --title t --body \"$(cat <<'EOF'\nSee https://github.com/me/tool/blob/main/a.py\nEOF\n)\""
