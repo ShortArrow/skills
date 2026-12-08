@@ -176,6 +176,24 @@ def test_a_command_after_a_quoted_body_and_a_semicolon_does_not_decide_where_it_
     assert (decision(out) == 'deny') == refused
 
 
+@pytest.mark.parametrize('origin, after, refused', [
+    ('https://github.com/me/proj.git', 'gh repo view -R other/proj', True),
+    ('https://github.com/other/proj.git', 'gh repo view -R me/proj', False),
+])
+def test_a_command_on_the_next_line_does_not_decide_where_it_goes(tmp_path, origin, after, refused):
+    r = repo(tmp_path, url=origin)
+    out = run(f"gh pr create --title t --body '{LONG}' -d\n{after}", r)
+    assert (decision(out) == 'deny') == refused
+
+
+@pytest.mark.parametrize('suffix', ['/files', '/', '#issuecomment-1'])
+def test_a_pull_request_url_copied_with_a_tab_or_an_anchor_is_where_gh_sends(tmp_path, suffix):
+    r = repo(tmp_path, url='https://github.com/me/proj.git', template=TEMPLATE)
+    (r / 'summary.md').write_text('## Summary\n\nIt changes a.py.\n', encoding='utf-8')
+    out = run(f'gh pr edit https://github.com/other/proj/pull/3{suffix} --body-file summary.md', r)
+    assert decision(out) is None
+
+
 def test_a_body_built_by_the_shell_gets_context_not_a_refusal(tmp_path):
     r = repo(tmp_path)
     command = "gh pr create --title t --body \"$(cat <<'EOF'\nSee https://github.com/me/tool/blob/main/a.py\nEOF\n)\""
