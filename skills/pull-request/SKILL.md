@@ -85,15 +85,16 @@ Where the clone's template has headings, three more are refused:
 a heading the template does not have,
 more than one paragraph before the first heading or in a body with none,
 and a heading with nothing under it.
-Within the template's sections,
-a list or a code block continues the paragraph before it,
+In that count, a list or a code block continues the paragraph before it,
 and a comment line left from the template is not a paragraph,
 so a body of one paragraph may drop every heading and still passes.
 When GitHub cannot be asked whether the repository is a fork,
 the scale is small only where the clone has no template and the owner after `-R` or `--repo`,
 else of the `upstream` remote, else of `origin`, is the user.
-Anywhere else, and when the user or the body itself cannot be read,
-the hook gives what the small scale would refuse as context and refuses nothing;
+Anywhere else, and when the user cannot be read,
+the hook gives what the small scale would refuse as context when nothing else is wrong,
+and refuses none of it;
+a body it cannot read gets a context that says so;
 the scale is then the writer's call,
 made from the last merged pull requests.
 
