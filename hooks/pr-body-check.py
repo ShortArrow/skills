@@ -53,7 +53,9 @@ def gh_pr_call(command):
         return None
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
-    tokens = shlex.split(command)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|')
+    lexer.whitespace_split = True
+    tokens = list(lexer)
     for i in range(len(tokens) - 2):
         if tokens[i] == 'gh' and tokens[i + 1] == 'pr' and tokens[i + 2] in ('create', 'edit'):
             rest = []
