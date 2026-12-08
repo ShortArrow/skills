@@ -12,8 +12,9 @@ not a fork. Where GitHub cannot be asked, the rule before the fork lookup stands
 and the owner after -R or --repo, else of the upstream remote, else of origin, is the user.
 
 The repository gh sends to is read from the gh call's words as gh reads them: a pull request
-URL, -R or --repo, GH_REPO= in front of gh or from the environment, the default, then the
-remotes named upstream, github and origin, the order gh's remote resolver ranks them in.
+URL, -R or --repo, GH_REPO= in front of gh, exported earlier on the line or from the
+environment, the default, then the remotes named upstream, github and origin, the order gh's
+remote resolver ranks them in.
 Where the small scale cannot be told, what it would refuse comes as context, and so does a
 body the shell builds. Reading the remotes, the login and the fork lookup share
 LOOKUP_SECONDS, below the client's hook timeout.
@@ -39,6 +40,7 @@ LIST_ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s')
 TEMPLATES = ('.github/pull_request_template.md', 'pull_request_template.md', 'docs/pull_request_template.md')
 TEMPLATE_DIRS = ('.github/PULL_REQUEST_TEMPLATE', 'PULL_REQUEST_TEMPLATE', 'docs/PULL_REQUEST_TEMPLATE')
 PULL_URL = re.compile(r"""https?://[^\s'"]+/pull/\d+(?:[/?#][^\s'"]*)?""", re.I)
+CONTINUED = re.compile(r"('[^']*')|\\\r?\n")
 ASSIGNMENT = re.compile(r'(?:^|[;&|(])(\w+)=([^;&|]*)$')
 GITHUB_HOSTS = ('github.com', 'www.github.com', 'ssh.github.com')
 _started = [0.0]
@@ -53,7 +55,7 @@ def gh_pr_call(command):
         return None
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
-    lexer = shlex.shlex(re.sub(r'\\\r?\n', '', command), posix=True, punctuation_chars=';&|\n')
+    lexer = shlex.shlex(CONTINUED.sub(lambda m: m.group(1) or '', command), posix=True, punctuation_chars=';&|\n')
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = ' \t\r', True, ''
     tokens = list(iter(lexer.get_token, None))
     for i in range(len(tokens) - 2):
