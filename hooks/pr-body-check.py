@@ -45,15 +45,15 @@ _started = [0.0]
 
 
 def gh_pr_call(command):
-    """(subcommand, arguments, variables set in front of gh) of the first `gh pr create|edit`
-    in command, or None.
+    """(subcommand, arguments, variables set in front of gh or exported before it) of the first
+    `gh pr create|edit` in command, or None.
 
     Raises ValueError when the shell builds the command in a way shlex cannot split."""
     if not re.search(r'\bgh\s+pr\s+(create|edit)\b', command):
         return None
     if '$(' in command or '`' in command or '<<' in command:
         raise ValueError('the shell builds this command')
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n')
+    lexer = shlex.shlex(re.sub(r'\\\r?\n', '', command), posix=True, punctuation_chars=';&|\n')
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = ' \t\r', True, ''
     tokens = list(iter(lexer.get_token, None))
     for i in range(len(tokens) - 2):
@@ -69,6 +69,10 @@ def gh_pr_call(command):
                 if not assignment:
                     break
                 before.setdefault(*assignment.groups())
+            exported = [token[len('GH_REPO='):] for word, token in zip(tokens[:i], tokens[1:i])
+                        if word == 'export' and token.startswith('GH_REPO=')]
+            if exported:
+                before.setdefault('GH_REPO', exported[-1])
             return tokens[i + 2], rest, before
     return None
 
