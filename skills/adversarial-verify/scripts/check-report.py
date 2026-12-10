@@ -8,8 +8,10 @@ should-fix or nit.
 
   - A finding under Reproduced carries, before the next finding and under the same heading,
     a fenced block holding a command and at least one line of its output. A command is a
-    line that begins with a prompt and a space: `$`, `%`, `PS>`, `PS C:\\dir>`, `C:\\dir>`,
-    `user@host:~$` or `root@host:~#`. A bare `#` is read as a comment, not as a prompt.
+    line that begins with a prompt and a space. A prompt is one word that ends in `$`
+    (`$`, `user@host:~$`, `bash-5.2$`), a word that ends in `#` and is not all `#`
+    (`root@host:~#`), `PS>` or `PS C:\\dir>`, `C:\\dir>`, or letters and `>` (`mysql>`).
+    Other prompts (`%`, `>>>`, `[user@host ~]$`) are not read: retype the line with `$`.
   - A finding under Read only is should-fix or nit.
   - The words must-fix stand nowhere outside a fenced block but as the label of a finding
     under Reproduced: not in a paragraph, a nested item, a table or another finding's text,
@@ -29,11 +31,11 @@ import sys
 HEADING = re.compile(r'^#{1,6}\s+(.+?)\s*#*\s*$')
 FINDING = re.compile(r'^(?:[-*+]|\d+[.)])\s+(.*)$')
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
-PROMPT = r'\s*(?:[$%]|PS[^>]*>|\S*[@:\\]\S*[$#>%])'
+PROMPT = r'\s*(?:\S*\$|[^\s#]\S*#|PS[^>]*>|[A-Za-z]:\\\S*>|\w+>)'
 COMMAND = re.compile(PROMPT + r'\s+\S')
 BARE_PROMPT = re.compile(PROMPT + r'\s*$')
 LABEL = re.compile(r'^(must-fix|should-fix|nit)\b', re.I)
-MUST_FIX = re.compile(r'must[-_\s\u2011]*fix', re.I)
+MUST_FIX = re.compile(r'must[-_\s\u2011]*fix\b', re.I)
 SECTIONS = {'reproduced': 'Reproduced', 'read only': 'Read only'}
 
 
@@ -60,8 +62,7 @@ def read(report):
             section = heading.group(1)
         elif item:
             found.append([section, item.group(1), []])
-        if not mark:
-            outside.append((section, line))
+        outside.append((section, '' if mark else line))
     return outside, found, fence is not None
 
 
@@ -100,7 +101,7 @@ def refusals(report):
         label = LABEL.match(item.group(1)) if item else None
         texts.append((line, item.group(1)[label.end():] if label else line))
     for (line, text), (_, following) in zip(texts, texts[1:] + [('', '')]):
-        if MUST_FIX.search(text) or MUST_FIX.search(text.rstrip() + '\n' + following.lstrip()[:4]):
+        if MUST_FIX.search(text) or MUST_FIX.search(text.rstrip() + '\n' + following.lstrip()[:5]):
             refused.append(f'"{line.strip()}" says must-fix; the words stand only as the label of a finding under Reproduced')
     return refused
 
