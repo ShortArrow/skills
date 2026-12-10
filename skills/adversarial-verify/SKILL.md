@@ -120,20 +120,31 @@ and every finding is a list item under one of them:
 - should-fix: the docstring says seconds where the code takes milliseconds.
 ~~~~
 
-Under Reproduced, each finding carries a fenced block with the command and its output.
+A finding is a list item at the left margin that begins with its label:
+must-fix, should-fix or nit.
+Under Reproduced, each finding is followed by its own fenced block,
+holding the command on a line that begins with the shell's prompt (`$`, `PS>`, `C:\dir>`) and at least one line of what it printed.
 Under Read only, no finding is must-fix:
 the verifier either reproduces it and moves it up,
-or reports it as should-fix or lower.
+or reports it as should-fix or nit.
+A section with nothing in it says "None." as a paragraph.
 The author treats a Read only finding as a place to look,
 not as a defect, until a command shows it.
 
-`scripts/check-report.py` checks the form:
-it refuses a finding under Reproduced that has no command and output,
-a must-fix under Read only, and a finding under any other heading.
+`scripts/check-report.py` checks the form.
+It refuses a report without both headings,
+a finding under any other heading or before the first,
+a finding whose label is not one of the three,
+a finding under Reproduced that has no command and output,
+a must-fix under Read only, and a fence left open.
+It also refuses the words must-fix anywhere outside a fenced block except as the label of a finding under Reproduced,
+so a must-fix cannot sit in a paragraph,
+a nested item or another finding's text.
 Ask the verifier to run it on its report before handing the report back,
 and run it again on the report received.
-What it cannot check is whether the output shown came from the command shown;
-rerunning one of the commands is the probe for that.
+It checks the form a careful verifier keeps and is no guard against one who means to get past it:
+it cannot tell whether the output shown came from the command shown,
+and rerunning one of the commands is the probe for that.
 
 ## /adversarial-verify on your own conclusion
 
