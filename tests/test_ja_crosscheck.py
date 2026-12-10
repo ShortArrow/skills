@@ -247,6 +247,17 @@ FORMS = [
     (f"git commit -m '{JA}' -m \"${{BODY}}\"", UNCHECKED, None),
     (f"git commit -m '{JA}' -m \"$(date)\"", UNCHECKED, None),
     (f"git commit -m '{JA}' $EXTRA", UNCHECKED, None),
+    # A line the hook cannot parse, a quote left open: unchecked for each subcommand that sends a text
+    # and each option that may carry one, silent where the line names neither.
+    *[(f'{program} --body "abc', UNCHECKED, None) for program in (
+        'git merge', 'git tag', 'git notes add', 'gh pr create', 'gh issue create', 'gh api x', 'gh release create',
+        'gh gist create', 'gh repo create')],
+    *[(f'gh pr create {option} "abc', UNCHECKED, None) for option in (
+        '--message', '--file', '--body', '--title', '--notes', '--comment', '--subject', '--description',
+        '--field', '--raw-field', '--input')],
+    ('gh pr create --draft "abc', SILENT, None),
+    ('ls --body "abc', SILENT, None),
+    ('git stash --message "abc', SILENT, None),
     # git run by a path, or with a quoted folder.
     (f"/usr/bin/git commit -m '{JA}'", SENT, [JA]),
     (f"\"C:\\Program Files\\Git\\cmd\\git.exe\" commit -m '{JA}'", SENT, [JA]),
