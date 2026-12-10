@@ -8,15 +8,18 @@ should-fix or nit.
 
   - A finding under Reproduced carries, before the next finding and under the same heading,
     a fenced block holding a command and at least one line of its output. A command is a
-    line that begins with a prompt: `$`, `PS>`, `PS C:\\dir>`, `C:\\dir>` or `user@host:~$`.
+    line that begins with a prompt and a space: `$`, `%`, `PS>`, `PS C:\\dir>`, `C:\\dir>`,
+    `user@host:~$` or `root@host:~#`. A bare `#` is read as a comment, not as a prompt.
   - A finding under Read only is should-fix or nit.
   - The words must-fix stand nowhere outside a fenced block but as the label of a finding
-    under Reproduced: not in a paragraph, a nested item, a table or another finding's text.
+    under Reproduced: not in a paragraph, a nested item, a table or another finding's text,
+    on one line or broken across two.
   - A finding under any other heading or before the first one, a label that is not one of
     the three, a fence that is never closed, and a report without both headings are refused.
 
 It is a check on the form a careful verifier keeps, not a guard against one who means to
-get past it: it cannot tell whether the output shown came from the command shown.
+get past it: it cannot tell whether the output shown came from the command shown, or
+whether the command exercises the finding at all.
 
 Prints one line per refusal and exits 1, or prints nothing and exits 0.
 """
@@ -26,11 +29,11 @@ import sys
 HEADING = re.compile(r'^#{1,6}\s+(.+?)\s*#*\s*$')
 FINDING = re.compile(r'^(?:[-*+]|\d+[.)])\s+(.*)$')
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
-PROMPT = r'\s*(?:\$|PS[^>]*>|\S+[$#>])'
+PROMPT = r'\s*(?:[$%]|PS[^>]*>|\S*[@:\\]\S*[$#>%])'
 COMMAND = re.compile(PROMPT + r'\s+\S')
 BARE_PROMPT = re.compile(PROMPT + r'\s*$')
 LABEL = re.compile(r'^(must-fix|should-fix|nit)\b', re.I)
-MUST_FIX = re.compile(r'must[-_ \u2011]?fix', re.I)
+MUST_FIX = re.compile(r'must[-_\s\u2011]*fix', re.I)
 SECTIONS = {'reproduced': 'Reproduced', 'read only': 'Read only'}
 
 
@@ -91,10 +94,13 @@ def refusals(report):
                            'add the fenced block, or move it to Read only')
         elif where == 'Read only' and label.group(1).lower() == 'must-fix':
             refused.append(f'"{text}" is must-fix under Read only; reproduce it, or lower it to should-fix')
+    texts = []
     for _, line in outside:
         item = FINDING.match(line)
         label = LABEL.match(item.group(1)) if item else None
-        if MUST_FIX.search(item.group(1)[label.end():] if label else line):
+        texts.append((line, item.group(1)[label.end():] if label else line))
+    for (line, text), (_, following) in zip(texts, texts[1:] + [('', '')]):
+        if MUST_FIX.search(text) or MUST_FIX.search(text.rstrip() + '\n' + following.lstrip()[:4]):
             refused.append(f'"{line.strip()}" says must-fix; the words stand only as the label of a finding under Reproduced')
     return refused
 

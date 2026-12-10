@@ -124,6 +124,8 @@ A finding is a list item at the left margin that begins with its label:
 must-fix, should-fix or nit.
 Under Reproduced, each finding is followed by its own fenced block,
 holding the command on a line that begins with the shell's prompt (`$`, `PS>`, `C:\dir>`) and at least one line of what it printed.
+A command that prints nothing gets `; echo $?` appended,
+so the block shows what came back.
 Under Read only, no finding is must-fix:
 the verifier either reproduces it and moves it up,
 or reports it as should-fix or nit.
@@ -137,14 +139,17 @@ a finding under any other heading or before the first,
 a finding whose label is not one of the three,
 a finding under Reproduced that has no command and output,
 a must-fix under Read only, and a fence left open.
-It also refuses the words must-fix anywhere outside a fenced block except as the label of a finding under Reproduced,
+It also refuses the words must-fix outside a fenced block,
+on one line or broken across two,
+except as the label of a finding under Reproduced,
 so a must-fix cannot sit in a paragraph,
 a nested item or another finding's text.
 Ask the verifier to run it on its report before handing the report back,
 and run it again on the report received.
 It checks the form a careful verifier keeps and is no guard against one who means to get past it:
 it cannot tell whether the output shown came from the command shown,
-and rerunning one of the commands is the probe for that.
+or whether the command exercises the finding and is not a `cat` of the code that was read.
+Rerunning one of the commands is the probe for both.
 
 ## /adversarial-verify on your own conclusion
 
