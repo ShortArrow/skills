@@ -140,7 +140,7 @@ def test_a_fence_never_closed_is_refused():
     assert code == 1 and 'not closed' in said
 
 
-@pytest.mark.parametrize('prompt', ['$', 'PS>', 'PS C:\work>', 'user@host:~$', 'C:\work>'])
+@pytest.mark.parametrize('prompt', ['$', '%', 'PS>', r'PS C:\work>', 'user@host:~$', 'root@host:~#', r'C:\work>'])
 def test_the_prompts_a_shell_prints_count_as_a_command(prompt):
     block = f'- must-fix: the hook exits 1.\n\n  ```\n  {prompt} python hook.py\n  exit 1\n  ```\n'
     assert check('## Reproduced\n\n' + block + '\n' + READ_ONLY) == (0, '')
@@ -183,3 +183,55 @@ def test_a_finding_before_the_first_heading_is_said_to_be_before_it():
 def test_a_report_file_that_is_not_there_is_named_in_one_line(tmp_path):
     proc = subprocess.run([sys.executable, SCRIPT, str(tmp_path / 'none.md')], capture_output=True, text=True)
     assert proc.returncode == 1 and 'Traceback' not in proc.stderr and 'none.md' in proc.stdout + proc.stderr
+
+
+def reproduced(*lines, item='- must-fix: the build breaks.'):
+    block = item + '\n\n  ```\n' + ''.join(f'  {line}\n' if line else '\n' for line in lines) + '  ```\n'
+    return check('## Reproduced\n\n' + block + '\n' + READ_ONLY)
+
+
+@pytest.mark.parametrize('lines', [
+    ['error[E0308]: mismatched types', ' --> src/main.rs:3:5'],
+    ['## Read only', 'Skip the script when in a hurry.'],
+    ['>>> parse([])', 'IndexError'],
+    ['# id -u', '0'],
+    ['$echo a', 'a'],
+])
+def test_pasted_output_that_only_looks_like_a_prompt_is_not_a_command(lines):
+    assert reproduced(*lines)[0] == 1
+
+
+def test_a_command_followed_only_by_blank_lines_has_no_output():
+    assert reproduced('$ true', '', '')[0] == 1
+
+
+@pytest.mark.parametrize('tail', [
+    'Overall this is a must\nfix: do not merge.',
+    '- should-fix: the loop never stops; I would call this a must-\n  fix before merge.',
+])
+def test_must_fix_broken_across_two_lines_is_refused(tail):
+    code, said = check(report(read_only='## Read only\n\n' + tail + '\n'))
+    assert code == 1 and 'only as the label of a finding under Reproduced' in said
+
+
+@pytest.mark.parametrize('words', ['mustfix', 'must\u2011fix'])
+def test_must_fix_spelled_without_the_hyphen_is_refused(words):
+    assert check(report(read_only=f'## Read only\n\n- nit: {words} in other words.\n'))[0] == 1
+
+
+def test_a_label_is_a_whole_word():
+    assert check(report(read_only='## Read only\n\n- nitpick: a name.\n'))[0] == 1
+
+
+@pytest.mark.parametrize('bullet', ['*', '+'])
+def test_a_finding_under_any_bullet_needs_its_block(bullet):
+    assert check(f'## Reproduced\n\n{bullet} must-fix: the hook exits 1.\n\n' + READ_ONLY)[0] == 1
+
+
+def test_a_fence_closes_only_at_a_bare_line_of_its_own_character():
+    inner = ['$ cat page.md', '~~~', '```python', 'text']
+    assert reproduced(*inner) == (0, '')
+
+
+def test_a_heading_with_closing_hashes_is_read():
+    assert check(report().replace('## Reproduced', '## Reproduced ##')) == (0, '')
