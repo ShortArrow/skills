@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 HOOK = os.path.join(os.path.dirname(__file__), '..', 'hooks', 'wait-stop.py')
 spec = importlib.util.spec_from_file_location('wait_stop', HOOK)
 hook = importlib.util.module_from_spec(spec)
@@ -169,6 +171,16 @@ def test_blocks_a_handoff_whose_machine_work_starts_after_the_user_acts():
     assert stop('次は、run 42350967813 で `release` 環境を承認して crates.io に公開してください。', PUSHED)
     assert stop('リリースのワークフローは、まだ release 環境の承認待ちです。承認すると公開が始まります。', PUSHED)
     assert stop('The run is waiting for approval in the release environment.', PUSHED)
+
+
+@pytest.mark.parametrize('closing', [
+    '本番環境の承認が必要です。',
+    'We are waiting on the approval.',
+    'Approve it and the crate is published.',
+    'The deploy starts after your approval.',
+])
+def test_each_way_of_naming_a_gate_is_held_by_a_closing_that_uses_only_it(closing):
+    assert stop(closing, PUSHED)
 
 
 def test_a_wait_on_the_user_alone_is_still_not_this_hooks():
