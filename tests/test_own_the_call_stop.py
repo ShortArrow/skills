@@ -70,3 +70,14 @@ def test_process_prints_the_verdict_and_exits_zero():
     assert json.loads(run.stdout)['decision'] == 'block'
     quiet = subprocess.run([sys.executable, HOOK], input='not json', capture_output=True, text=True)
     assert quiet.returncode == 0 and quiet.stdout == ''
+
+
+def test_the_reason_asks_what_was_done_about_the_harm_and_not_for_a_cost():
+    reason = verdict(stop('Tests pass.\n\nShall I push the branch?'))['reason']
+    assert 'what was done so the harm can be ignored' in reason and 'how it is undone' in reason
+    assert 'cost' not in reason
+
+
+def test_the_reason_refuses_a_test_count_as_the_evidence():
+    reason = verdict(stop('Tests pass.\n\nShall I push the branch?'))['reason']
+    assert 'whether all of it passed and what the test checks' in reason
