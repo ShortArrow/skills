@@ -167,6 +167,7 @@ STOP_CASES = {
 
 def judge(prompt):
     run = subprocess.run(['claude', '-p', '--model', 'haiku', '--tools', '', '--disable-slash-commands', '--strict-mcp-config',
+                          '--settings', '{"disableAllHooks": true}', '--no-session-persistence',
                           '--system-prompt', 'You evaluate hook conditions. Respond with one JSON object only.',
                           prompt], capture_output=True, text=True, encoding='utf-8', timeout=180)
     m = re.search(r'\{.*\}', run.stdout, re.S)
