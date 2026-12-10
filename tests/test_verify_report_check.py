@@ -90,3 +90,96 @@ def test_the_example_report_in_the_skill_passes():
     with open(skill, encoding='utf-8') as handle:
         example = handle.read().split('~~~~')[1]
     assert '## Reproduced' in example and check(example) == (0, '')
+
+
+def report(reproduced=REPRODUCED, read_only=READ_ONLY, before='', after=''):
+    return before + reproduced + '\n' + read_only + after
+
+
+@pytest.mark.parametrize('label', ['blocker', 'critical', '必須', 'Severity high'])
+def test_a_finding_whose_label_is_not_one_of_the_three_is_refused(label):
+    code, said = check(report(read_only=f'## Read only\n\n- {label}: the parser may break.\n'))
+    assert code == 1 and 'must-fix, should-fix or nit' in said
+
+
+@pytest.mark.parametrize('label', ['should-fix', 'nit', 'Should-fix', 'NIT'])
+def test_the_other_two_labels_pass_under_read_only_in_any_case(label):
+    assert check(report(read_only=f'## Read only\n\n- {label}: a name could be clearer.\n'))[0] == 0
+
+
+@pytest.mark.parametrize('line', [
+    'The parser is broken: must-fix.',
+    '  - must-fix: nested under another finding.',
+    ' - must-fix: indented by one space.',
+    '| must-fix | the parser |',
+    '**must-fix**: the parser.',
+    '- should-fix: the parser.\n  Severity: must fix.',
+    '- nit: MUST_FIX in other words.',
+])
+def test_must_fix_written_anywhere_but_as_the_label_of_a_reproduced_finding_is_refused(line):
+    code, said = check(report(read_only='## Read only\n\n' + line + '\n'))
+    assert code == 1 and 'only as the label of a finding under Reproduced' in said
+
+
+def test_must_fix_before_the_first_heading_is_refused():
+    assert check(report(before='must-fix: everything.\n\n'))[0] == 1
+
+
+def test_must_fix_inside_a_fenced_block_is_output_and_passes():
+    block = '- should-fix: the linter prints a label.\n\n  ```\n  $ lint a.py\n  must-fix: unused import\n  ```\n'
+    assert check('## Reproduced\n\n' + block + '\n' + READ_ONLY)[0] == 0
+
+
+def test_headings_inside_a_fenced_block_do_not_count():
+    code, said = check('- must-fix: all of it.\n\n```\n## Reproduced\n## Read only\n```\n')
+    assert code == 1 and 'missing: Reproduced, Read only' in said
+
+
+def test_a_fence_never_closed_is_refused():
+    code, said = check(report(after='\n```\n- must-fix: hidden in a block that never ends.\n'))
+    assert code == 1 and 'not closed' in said
+
+
+@pytest.mark.parametrize('prompt', ['$', 'PS>', 'PS C:\work>', 'user@host:~$', 'C:\work>'])
+def test_the_prompts_a_shell_prints_count_as_a_command(prompt):
+    block = f'- must-fix: the hook exits 1.\n\n  ```\n  {prompt} python hook.py\n  exit 1\n  ```\n'
+    assert check('## Reproduced\n\n' + block + '\n' + READ_ONLY) == (0, '')
+
+
+@pytest.mark.parametrize('lines', [
+    ['> I think this is wrong', 'because of the loop'],
+    ['$ ls', '$'],
+])
+def test_a_quoted_line_is_not_a_command_and_a_bare_prompt_is_not_output(lines):
+    block = '- must-fix: the hook exits 1.\n\n  ```\n' + ''.join(f'  {line}\n' for line in lines) + '  ```\n'
+    assert check('## Reproduced\n\n' + block + '\n' + READ_ONLY)[0] == 1
+
+
+def test_a_tilde_fence_and_a_numbered_finding_are_read_like_the_others():
+    block = '1. must-fix: the hook exits 1.\n\n   ~~~\n   $ python hook.py\n   exit 1\n   ~~~\n'
+    assert check('## Reproduced\n\n' + block + '\n' + READ_ONLY) == (0, '')
+    assert check('## Reproduced\n\n1. must-fix: the hook exits 1.\n\n' + READ_ONLY)[0] == 1
+
+
+def test_a_longer_fence_holds_a_shorter_one_as_output():
+    block = '- must-fix: the page shows a stray fence.\n\n  ````\n  $ cat page.md\n  ```\n  text\n  ```\n  ````\n'
+    assert check('## Reproduced\n\n' + block + '\n' + READ_ONLY) == (0, '')
+
+
+def test_a_block_under_read_only_does_not_serve_a_finding_under_reproduced():
+    moved = '## Reproduced\n\n- must-fix: the suite times out.\n\n## Read only\n\n```\n$ pytest\n1 failed\n```\n'
+    assert check(moved)[0] == 1
+
+
+def test_a_byte_order_mark_before_the_first_heading_is_ignored():
+    assert check('\ufeff' + report()) == (0, '')
+
+
+def test_a_finding_before_the_first_heading_is_said_to_be_before_it():
+    code, said = check('- should-fix: early.\n\n' + report())
+    assert code == 1 and 'before the first heading' in said
+
+
+def test_a_report_file_that_is_not_there_is_named_in_one_line(tmp_path):
+    proc = subprocess.run([sys.executable, SCRIPT, str(tmp_path / 'none.md')], capture_output=True, text=True)
+    assert proc.returncode == 1 and 'Traceback' not in proc.stderr and 'none.md' in proc.stdout + proc.stderr
