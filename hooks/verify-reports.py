@@ -82,7 +82,7 @@ DELEGATING_TOOLS = ('Agent', 'Task', 'Workflow')
 # docstring above holds why — three narrower rules were each broken, shell text
 # cannot be classified reliably, and a false flag costs one verification while a
 # miss costs the guarantee. The only exclusions are structural, below.
-CONSULT = re.compile(r'\b(codex|copilot|gemini)(?:\.exe|\.cmd)?\b(?![\w.-]*[/\\])',
+CONSULT = re.compile(r'\b(codex|copilot|gemini)\b(?![\w.-]*[/\\])',
                      re.IGNORECASE)
 # A heredoc body is text being written, not commands to run, so a fixture or a
 # skill body quoting `codex exec` is not a call. Only the body is dropped, never
