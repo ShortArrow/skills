@@ -92,6 +92,49 @@ A reading obtained from another vendor's model through the shell is a report of 
 and the gate counts it as one.
 `consultation-path` holds how it is recognised and what the recognition was measured against.
 
+## What the verifier ran, apart from what it read
+
+A verifier's finding is a claim too,
+and the two kinds it makes do not weigh the same.
+A finding the verifier reproduced comes with the command it typed and what came back,
+so the author can run the same line and see the same thing.
+A finding it reached by reading alone varies with the model and with how the request was worded,
+and it is where invented defects and findings too fine to matter come from;
+acting on each of them costs a round of rework that fixes nothing.
+
+So the verifier's report has two headings,
+and every finding is a list item under one of them:
+
+~~~~
+## Reproduced
+
+- must-fix: the suite stops at the time limit on the second file.
+
+  ```
+  $ python -m pytest tests/test_a.py
+  1 failed in 600.01s
+  ```
+
+## Read only
+
+- should-fix: the docstring says seconds where the code takes milliseconds.
+~~~~
+
+Under Reproduced, each finding carries a fenced block with the command and its output.
+Under Read only, no finding is must-fix:
+the verifier either reproduces it and moves it up,
+or reports it as should-fix or lower.
+The author treats a Read only finding as a place to look,
+not as a defect, until a command shows it.
+
+`scripts/check-report.py` checks the form:
+it refuses a finding under Reproduced that has no command and output,
+a must-fix under Read only, and a finding under any other heading.
+Ask the verifier to run it on its report before handing the report back,
+and run it again on the report received.
+What it cannot check is whether the output shown came from the command shown;
+rerunning one of the commands is the probe for that.
+
 ## /adversarial-verify on your own conclusion
 
 Before presenting a conclusion, in order:

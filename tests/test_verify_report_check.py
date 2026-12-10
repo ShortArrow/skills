@@ -83,3 +83,10 @@ def test_the_report_is_read_from_a_file_named_on_the_command_line(tmp_path):
     path = tmp_path / 'report.md'
     path.write_text(REPRODUCED + '\n' + READ_ONLY, encoding='utf-8')
     assert subprocess.run([sys.executable, SCRIPT, str(path)], capture_output=True).returncode == 0
+
+
+def test_the_example_report_in_the_skill_passes():
+    skill = os.path.join(os.path.dirname(SCRIPT), '..', 'SKILL.md')
+    with open(skill, encoding='utf-8') as handle:
+        example = handle.read().split('~~~~')[1]
+    assert '## Reproduced' in example and check(example) == (0, '')
