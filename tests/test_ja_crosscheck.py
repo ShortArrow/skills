@@ -574,6 +574,20 @@ def test_when_no_checker_answers_the_text_is_unchecked_not_passed(tmp_path):
     assert '確認済み' not in message
 
 
+def test_a_checker_that_exits_0_with_nothing_on_stdout_leaves_the_text_unchecked(tmp_path):
+    """A CLI can finish its round trip and print nothing when its stdout is not a terminal; that silence is no answer."""
+    log = tmp_path / 'agy.log'
+    script = tmp_path / 'agy_silent.py'
+    script.write_text('\n'.join([
+        'import pathlib, sys',
+        f'pathlib.Path({str(log)!r}).write_text("ran")',
+        'sys.stdin.read()', '']), encoding='utf-8')
+    out = run(tmp_path, COMMIT, [['agy', [sys.executable, str(script)]]])
+    message = out.get('systemMessage', '')
+    assert ran(log) == 1 and decision(out) != 'deny'
+    assert '未確認' in message and '確認済み' not in message and '確認しました' not in message
+
+
 def slow_checker(tmp_path, name, seconds, with_child=False):
     """A stand-in CLI that sleeps; with_child, it first starts a child that holds its output."""
     script = tmp_path / f'{name}_slow.py'
