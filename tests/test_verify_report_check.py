@@ -140,7 +140,8 @@ def test_a_fence_never_closed_is_refused():
     assert code == 1 and 'not closed' in said
 
 
-@pytest.mark.parametrize('prompt', ['$', '%', 'PS>', r'PS C:\work>', 'user@host:~$', 'root@host:~#', r'C:\work>'])
+@pytest.mark.parametrize('prompt', ['$', 'PS>', r'PS C:\work>', 'user@host:~$', 'root@host:~#', r'C:\work>',
+                                    'bash-5.2$', 'sh-5.1#', '~/repo$', 'mysql>'])
 def test_the_prompts_a_shell_prints_count_as_a_command(prompt):
     block = f'- must-fix: the hook exits 1.\n\n  ```\n  {prompt} python hook.py\n  exit 1\n  ```\n'
     assert check('## Reproduced\n\n' + block + '\n' + READ_ONLY) == (0, '')
@@ -196,6 +197,10 @@ def reproduced(*lines, item='- must-fix: the build breaks.'):
     ['>>> parse([])', 'IndexError'],
     ['# id -u', '0'],
     ['$echo a', 'a'],
+    ['% a TeX comment', 'text'],
+    ['<https://example.com/a> moved here', 'HTTP/1.1 301'],
+    ['std::vector<int> v = f();', 'int main() {}'],
+    ['12:00:01> server started', 'listen 8080'],
 ])
 def test_pasted_output_that_only_looks_like_a_prompt_is_not_a_command(lines):
     assert reproduced(*lines)[0] == 1
@@ -235,3 +240,13 @@ def test_a_fence_closes_only_at_a_bare_line_of_its_own_character():
 
 def test_a_heading_with_closing_hashes_is_read():
     assert check(report().replace('## Reproduced', '## Reproduced ##')) == (0, '')
+
+
+@pytest.mark.parametrize('prose', [
+    'The setup we must\nfixture-load before each case.',
+    'The setup we must fixture-load first.',
+    'What the counter must\n\n```\n$ x\ny\n```\n\nfix is another matter.',
+    'What the counter must\n```\n$ x\ny\n```\nfix is another matter.',
+])
+def test_prose_that_does_not_say_the_label_passes(prose):
+    assert check(report(read_only='## Read only\n\n- nit: a name.\n\n' + prose + '\n')) == (0, '')
