@@ -106,3 +106,31 @@ def test_the_script_prints_the_path_or_the_reason(tmp_path):
     shot = touch(tmp_path / 'Pictures' / 'Screenshots' / 'Screenshot 2026-11-22 141500.png', 5_000)
     found = run()
     assert found.returncode == 0 and found.stdout.strip() == str(shot)
+
+
+# --- captures taken in a row -------------------------------------------------
+
+def test_captures_taken_in_a_row_with_the_newest_are_named_after_it(tmp_path):
+    folder = tmp_path / 'Screenshots'
+    touch(folder / 'days-before.png', 1_000)
+    third = touch(folder / 'third.png', 500_000)
+    second = touch(folder / 'second.png', 500_134)
+    newest = touch(folder / 'newest.png', 500_158)
+    assert script().burst([str(folder)]) == [str(newest), str(second), str(third)]
+
+
+def test_a_capture_far_from_the_newest_stands_alone(tmp_path):
+    folder = tmp_path / 'Screenshots'
+    touch(folder / 'earlier.png', 1_000)
+    newest = touch(folder / 'newest.png', 500_000)
+    assert script().burst([str(folder)]) == [str(newest)]
+
+
+@pytest.mark.skipif(sys.platform == 'darwin', reason='macOS reads the real screencapture setting')
+def test_the_script_prints_the_newest_first_and_the_others_of_its_row_after(tmp_path):
+    env = {**os.environ, 'USERPROFILE': str(tmp_path), 'HOME': str(tmp_path), 'XDG_CONFIG_HOME': str(tmp_path / 'cfg')}
+    folder = tmp_path / 'Pictures' / 'Screenshots'
+    earlier = touch(folder / 'Screenshot 2026-12-12 164532.png', 500_000)
+    newest = touch(folder / 'Screenshot 2026-12-12 164556.png', 500_024)
+    out = subprocess.run([sys.executable, SCRIPT], capture_output=True, text=True, env=env)
+    assert out.returncode == 0 and out.stdout.splitlines() == [str(newest), 'also: ' + str(earlier)]
