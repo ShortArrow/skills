@@ -250,3 +250,29 @@ def test_a_heading_with_closing_hashes_is_read():
 ])
 def test_prose_that_does_not_say_the_label_passes(prose):
     assert check(report(read_only='## Read only\n\n- nit: a name.\n\n' + prose + '\n')) == (0, '')
+
+
+def reproduced_with(*lines):
+    block = '\n'.join('  ' + line for line in lines)
+    return '## Reproduced\n\n- must-fix: the suite times out.\n\n  ```\n' + block + '\n  ```\n'
+
+
+@pytest.mark.parametrize('command', [
+    r'C:\repo>dir',
+    '(venv) $ ls',
+    '(venv) user@host:~$ ls',
+    r'(.venv) PS C:\repo> ls',
+    'PS /home/user> ls',
+])
+def test_a_prompt_as_the_shell_prints_it_begins_a_command(command):
+    assert check(report(reproduced=reproduced_with(command, 'out.txt'))) == (0, '')
+
+
+@pytest.mark.parametrize('line', ['PSU temperature > 80 alarm', 'PS: see <b> below'])
+def test_a_line_that_only_begins_with_the_letters_ps_is_not_a_command(line):
+    assert check(report(reproduced=reproduced_with(line, 'ok')))[0] == 1
+
+
+@pytest.mark.parametrize('dash', ['\u2010', '\u2012', '\u2013', '\u2014', '\u2212', '\uff0d', '\u00ad', '\u200b'])
+def test_must_fix_joined_by_another_dash_is_refused(dash):
+    assert check(report(read_only=f'## Read only\n\n- nit: I would call it a must{dash}fix.\n'))[0] == 1
