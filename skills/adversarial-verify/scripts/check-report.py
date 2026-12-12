@@ -10,8 +10,9 @@ should-fix or nit.
     a fenced block holding a command and at least one line of its output. A command is a
     line that begins with a prompt and a space. A prompt is one word that ends in `$`
     (`$`, `user@host:~$`, `bash-5.2$`), a word that ends in `#` and is not all `#`
-    (`root@host:~#`), `PS>` or `PS C:\\dir>`, `C:\\dir>`, or letters and `>` (`mysql>`).
-    Other prompts (`%`, `>>>`, `[user@host ~]$`) are not read: retype the line with `$`.
+    (`root@host:~#`), `PS>` or `PS C:\\dir>`, or letters and `>` (`mysql>`); `C:\\dir>` is
+    one too and needs no space after it, as cmd prints none. A virtualenv's name in
+    parentheses may stand before any of them. Other prompts (`%`, `>>>`, `[user@host ~]$`) are not read: retype the line with `$`.
   - A finding under Read only is should-fix or nit.
   - The words must-fix stand nowhere outside a fenced block but as the label of a finding
     under Reproduced: not in a paragraph, a nested item, a table or another finding's text,
@@ -31,11 +32,13 @@ import sys
 HEADING = re.compile(r'^#{1,6}\s+(.+?)\s*#*\s*$')
 FINDING = re.compile(r'^(?:[-*+]|\d+[.)])\s+(.*)$')
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
-PROMPT = r'\s*(?:\S*\$|[^\s#]\S*#|PS[^>]*>|[A-Za-z]:\\\S*>|\w+>)'
-COMMAND = re.compile(PROMPT + r'\s+\S')
-BARE_PROMPT = re.compile(PROMPT + r'\s*$')
+VENV = r'\s*(?:\([\w.-]+\)\s+)?'
+PROMPT = VENV + r'(?:\S*\$|[^\s#]\S*#|PS(?:\s[^>]*)?>|\w+>)'
+DRIVE_PROMPT = VENV + r'[A-Za-z]:\\[^>\s]*>'
+COMMAND = re.compile(f'(?:{PROMPT}\\s+|{DRIVE_PROMPT}\\s*)\\S')
+BARE_PROMPT = re.compile(f'(?:{PROMPT}|{DRIVE_PROMPT})\\s*$')
 LABEL = re.compile(r'^(must-fix|should-fix|nit)\b', re.I)
-MUST_FIX = re.compile(r'must[-_\s\u2011]*fix\b', re.I)
+MUST_FIX = re.compile(r'must[-_\s\u2010-\u2015\u2212\uff0d\u00ad\u200b]*fix\b', re.I)
 SECTIONS = {'reproduced': 'Reproduced', 'read only': 'Read only'}
 
 
