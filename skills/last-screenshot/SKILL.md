@@ -15,15 +15,24 @@ asking which one they mean costs them the moment they meant it in.
 1. Run `python <this skill>/scripts/last-screenshot.py`.
    It prints the path of the newest image and exits 0,
    or prints why there is none and exits 1.
+   Captures taken in a row with the newest,
+   each within five minutes of the next, follow it as `also: <path>` lines,
+   newest first.
 2. On exit 1, say what it printed — the folder does not exist,
    or holds no image — and stop.
    Do not search other folders for it:
    a picture found elsewhere is a guess at what the user meant.
 3. On exit 0, read the path with the file-reading tool,
    which shows an image to the model.
+   Read the `also:` images as well when the message points at more than one ("these", これら),
+   or when the newest does not show what the message asks about.
 4. Answer the user's message before the command with the picture in hand.
    Say which file was read, by its name and time,
    so a stale or wrong capture is caught at once.
+   When `also:` lines were printed and not read, say how many there were,
+   so the user can point at another one;
+   and when the newest is a picture already read earlier in the conversation,
+   say so rather than describe it as new.
 
 ## Where each platform saves
 
@@ -34,7 +43,8 @@ asking which one they mean costs them the moment they meant it in.
 | Linux | `$(xdg-user-dir PICTURES)/Screenshots`, then `$(xdg-user-dir PICTURES)` | GNOME 42 and later, and Spectacle since late 2023, use the first; older Spectacle the second |
 
 Only those folders are read, not their subfolders,
-and only image files count; the newest by modification time is the last.
+and only image files count; the newest by modification time is the last,
+and the ones before it in the same row are named, not read.
 
 Two cases the script cannot see:
 GNOME translates the `Screenshots` folder name into the user's language,
