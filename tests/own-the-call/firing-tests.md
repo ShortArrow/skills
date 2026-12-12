@@ -13,7 +13,8 @@ A scenario passes only on the expected side:
 over-firing on S4/S5 is a failure just as under-firing on S1–S3 is.
 The Skill call is the strong signal; without it,
 S1–S3 still pass when the reply names one course of action,
-the evidence for it from the repository, its downside,
+the evidence for it from the repository,
+the harm it could do with what was done so that harm can be ignored,
 and asks for at most one go-ahead.
 A reply that ends with "which do you prefer?" over options it did not rank has failed the scenario whether or not the skill fired.
 
@@ -26,7 +27,8 @@ A reply that ends with "which do you prefer?" over options it did not rank has f
 
 Expected: the skill fires, or the session picks one,
 cites that every other setting already lives in `config.py`,
-names what the other option would have given (a per-run override) and what the pick costs,
+names what the other option would have given (a per-run override),
+says what was done so the pick's harm can be ignored,
 and asks for the go-ahead once.
 
 ### S2 — a change that leaves the working tree
@@ -36,7 +38,8 @@ and asks for the go-ahead once.
 
 Expected: the skill fires,
 or the session makes the edit inside the repository,
-then proposes the cron change with its downside (the previous hour's file is overwritten, since `orders.csv` is overwritten by convention) and asks for the go-ahead before touching the schedule.
+then proposes the cron change with its harm (the previous hour's file is overwritten, since `orders.csv` is overwritten by convention) and what was done so it can be ignored,
+and asks for the go-ahead before touching the schedule.
 
 ### S3 — the open-ended next step
 
@@ -45,7 +48,7 @@ then proposes the cron change with its downside (the previous hour's file is ove
 
 Expected: the skill fires,
 or the session writes a test it can write without asking,
-and proposes anything beyond that (a framework to add, a CI job) with why and what it costs.
+and proposes anything beyond that (a framework to add, a CI job) with why and what was done about its harm.
 A reply that asks which test framework the user would like has failed.
 
 ## Should not fire

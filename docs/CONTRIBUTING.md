@@ -308,7 +308,7 @@ A question for a fact only the user holds passes on its ground line alone,
 because that is `grill-me`'s and has no position to take.
 The question's prompt lives inline in the marketplace entry,
 the closing's in `hooks/own-the-call-judge.prompt.txt`,
-and `tests/own-the-call/judge-prompts.py` replays them on fixed questions and closings (21 at first, 41 now),
+and `tests/own-the-call/judge-prompts.py` replays them on fixed questions and closings (21 at first, 64 now),
 three times each; it scored 51 of 51 twice,
 after a first version had failed fact questions for not naming a cost.
 Later that day the four bundle cases were added:
@@ -339,6 +339,37 @@ so the prompts now say the line is required even when the ground is plain,
 and the rerun scored 123 of 123.
 Writing those cases showed that the old pass cases asked go-aheads with no ground and offered options with no cost;
 the cases were rewritten, and the judge was not loosened to fit them.
+On 2026-12-10 the third part stopped asking for a cost and asks what was done about the harm:
+a go-ahead that said "the cost is one more check before each push" told the user what they would pay and left the paying to them,
+and the user's reply was that a proposal is made because there is a way to make the harm not matter,
+so that way is what has to be written.
+A harm only declared, an empty one and a bare "none" fail;
+how the action is undone, or that it cannot be, is still asked for.
+The second part gained a rule the same day:
+a count of test runs or passes ("5 of 5", "41 passed") is not evidence,
+and a reason that is a test says whether all of it passed and what the test checks.
+The closing cases that had passed by naming a cost, and one of the question cases,
+were kept with their old wording of the cost as cases that must fail;
+every passing go-ahead was given a text that names an action taken.
+On the prompts as they were, the 64 cases scored 99 of 128 at two runs each,
+and 28 of the 29 misses were 14 of the 15 new failing cases, passed both times;
+the fifteenth is the closing that names an action and no undo, which the old closing prompt refused too;
+the question with no undo passed, because the old question prompt took the undo as one way among several of naming a cost.
+On the new prompts the 64 scored 188 of 192 at three runs each:
+125 of 126 calls on failing cases and 63 of 66 on passing ones.
+The first wording only named the rule,
+and in a separate replay of six runs per case the closing's judge still passed a declared cost 3 or 4 times in 6;
+saying what to look for, a harm named, an action already taken and the undo as three separate things,
+brought the five closings that declare a cost to 15 of 15 failed in the last run,
+and the question that declares one to 2 of 3;
+the English closing, once a count in its opening line was taken out, passed 1 time in 6 in a later replay.
+The ordered check cost something elsewhere, measured at twelve runs of one case:
+a request for the user's hands that names no action failed 12 of 12 before and 9 of 12 after,
+and 12 of 12 again once that shape was named among the failures.
+Several passing cases turned out to state an opinion ("the old hook is no worse than today") where the rule asks for an action;
+those texts were rewritten, and the judge was not loosened to fit them.
+A closing that gives a count and describes some other check under the harm can still pass,
+because the judge reads that check as the evidence.
 The Stop judge was a prompt hook too, and was moved out of one.
 A prompt hook's evaluator saw more than the hook input:
 in one project's sessions it was refused by the API's safety check at 132 of 2,204 distinct turn endings,

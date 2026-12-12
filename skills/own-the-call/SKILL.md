@@ -1,7 +1,7 @@
 ---
 name: own-the-call
 description: |
-  Handing a decision back to the user, triggered by the moments that hand it back unworked: about to end a report with "shall I…?" or "do you want me to…?", about to lay out options and ask which one the user prefers, about to ask for a go-ahead that names only the benefit, about to recommend without the evidence that decided it, about to put several proposals under one go-ahead, or about to ask again for a step inside a grant the user already gave. Within the agent's remit the agent makes the call; what it asks for is the go-ahead, and the request says what will be done, why, what it costs and how it is undone. A grant over a class of work ("all nine") is the go-ahead inside it, does not reach the push, and is never inferred. Use when a turn is about to end with a question, when proposing a change, a tool, a design or a next step, and when asking permission for anything. Information only the user holds is grill-me; the mechanism for an irreversible action is request-approval.
+  Handing a decision back to the user, triggered by the moments that hand it back unworked: about to end a report with "shall I…?" or "do you want me to…?", about to lay out options and ask which one the user prefers, about to ask for a go-ahead that names only the benefit, about to recommend without the evidence that decided it, about to put several proposals under one go-ahead, or about to ask again for a step inside a grant the user already gave. Within the agent's remit the agent makes the call; what it asks for is the go-ahead, and the request says what will be done, why, how its harm was avoided and how it is undone. A grant over a class of work ("all nine") is the go-ahead inside it, does not reach the push, and is never inferred. Use when a turn is about to end with a question, when proposing a change, a tool, a design or a next step, and when asking permission for anything. Information only the user holds is grill-me; the mechanism for an irreversible action is request-approval.
 ---
 
 # Own the call
@@ -22,15 +22,17 @@ made in the time it takes to read it.
 
 | About to… | Instead |
 |---|---|
-| end a report with "shall I do X?" | say "I propose X", why, what it costs, then ask for the go-ahead |
+| end a report with "shall I do X?" | say "I propose X", why, which harm it could do and what was done so that harm can be ignored, then ask for the go-ahead |
 | lay out options and ask which one the user prefers | pick one; give the evidence that decided it, what the others lose, and the fact that would change the pick |
-| ask for a go-ahead that names only the benefit | name the downside as well: what it costs, what it breaks or locks in, how it is undone |
+| ask for a go-ahead that names only the benefit | name the harm as well, with what was done so it can be ignored, and how the action is undone |
+| declare a cost and leave it there ("Cost: users sign in daily") | say what was done about it; a harm nobody acted on is a reason not to propose yet |
+| give a count of test runs or passes as the reason ("5 of 5", "41 passed") | say whether all of it passed and what the test checks; a count says neither |
 | recommend with "I think" and nothing behind it | cite the file, the measurement or the output that decided it; a lean with no evidence is labelled a lean |
 | ask "should I continue?" for a step the request already covers | continue; the request was the go-ahead, and the question only stops the work |
 | put several proposals under one go-ahead | ask the decision that blocks the next step, in full; decide and report what the request covers, and hold the rest for a later turn |
 | ask a question whose only answer is a fact the user holds | ask it as `grill-me` says; a path or a deadline has no position to take |
 | ask again for a step inside a grant the user already gave | do it and report it; the grant was the go-ahead, and asking spends a decision twice |
-| stretch that grant over a step whose cost the user could not have seen | ask once about the boundary, naming the cost that appeared, not the class again |
+| stretch that grant over a step whose harm the user could not have seen | ask once about the boundary, naming the harm that appeared, not the class again |
 
 ## The shape of a proposal
 
@@ -44,13 +46,23 @@ Four parts, in this order, short enough to read in one pass.
    the line, the measurement,
    the convention the repository already follows.
    A reason the agent did not check is marked as an assumption.
-3. **Cost.** What the user gives up by saying yes: the downside, the risk,
-   the time or money it spends, what it changes for other people,
-   whether it can be undone and how.
+   A count of test runs or passes is not a reason:
+   "5 of 5" and "41 passed" say neither whether anything failed nor what was tested.
+   When the reason is a test,
+   say whether all of it passed and what the test checks;
+   a measurement that is not a test result (a timing, a replay over recorded commands) is given as it is.
+3. **The harm avoided.** Which harm saying yes could do,
+   to the user or to other people,
+   and what was done so that harm can be ignored: the check that was run,
+   the copy that was kept, the scope that was narrowed.
+   Then how the action is undone, or that it cannot be.
+   A harm that is only declared tells the user what they will pay and leaves the paying to them;
+   the proposal is on the table because there is a way to make the harm not matter,
+   and that way is what the user needs to read.
+   "None", an empty line or no harm at all does not pass:
+   a proposal whose harm was never looked for has not been thought through.
    The alternatives that were considered and why they lost belong here,
    in a line each.
-   A proposal with no cost listed has not been thought through,
-   or is not worth asking about.
 4. **The ask.** One go-ahead,
    with the one fact that would change the plan named:
    "Go ahead, or say so if this branch is shared."
@@ -112,7 +124,7 @@ and the question takes the form `grill-me` gives it.
 For a preference with no evidence either way the agent still states its lean,
 labelled as one, so that silence has a default.
 On ground 6 the user is asked for a step, not a decision,
-so the ask names the step concretely (`! git unlock`, the button, the account) and needs no pick and no cost;
+so the ask names the step concretely (`! git unlock`, the button, the account) and needs no pick and no harm;
 a command the agent can run itself, a test or a build, is not ground 6.
 On the other grounds the decision is still the agent's and the go-ahead is the user's,
 asked in the shape of a proposal above.
