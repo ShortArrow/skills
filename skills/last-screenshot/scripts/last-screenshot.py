@@ -2,7 +2,9 @@
 
     python last-screenshot.py
 
-Exit 0 with the path on stdout, or exit 1 with the reason on stdout. Only the
+Exit 0 with the path on stdout, or exit 1 with the reason on stdout. Captures
+taken in a row with the newest, each within GAP seconds of the next, follow it
+newest first, one per line as `also: <path>`. Only the
 folders the platform's own screenshot tool saves to are read, not their
 subfolders, and only image files count:
 
@@ -18,6 +20,7 @@ import subprocess
 import sys
 
 IMAGES = ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.heic')
+GAP = 300
 
 
 def run(argv):
@@ -48,25 +51,45 @@ def folders(system, home, env, run=run):
     return [os.path.join(pictures, 'Screenshots'), pictures]
 
 
-def newest(dirs):
-    """(path, None) for the most recently modified image in dirs, or (None, the reason)."""
+def images(dirs):
+    """(images in dirs as (mtime, path), newest first, None), or (None, the reason there are none)."""
     present = [d for d in dirs if os.path.isdir(d)]
     if not present:
         return None, 'no screenshot folder: ' + ', '.join(dirs) + ' does not exist'
-    images = []
+    found = []
     for folder in present:
         for entry in os.scandir(folder):
             if entry.is_file() and entry.name.lower().endswith(IMAGES):
-                images.append((entry.stat().st_mtime, entry.path))
-    if not images:
+                found.append((entry.stat().st_mtime, entry.path))
+    if not found:
         return None, 'no screenshot in ' + ', '.join(present)
-    return max(images)[1], None
+    return sorted(found, reverse=True), None
+
+
+def newest(dirs):
+    """(path, None) for the most recently modified image in dirs, or (None, the reason)."""
+    found, reason = images(dirs)
+    return (found[0][1], None) if found else (None, reason)
+
+
+def burst(dirs, gap=GAP):
+    """The newest image and the ones taken in a row before it, each within gap seconds of the next."""
+    found, _ = images(dirs)
+    row = found[:1] if found else []
+    for shot in (found or [])[1:]:
+        if row[-1][0] - shot[0] > gap:
+            break
+        row.append(shot)
+    return [path for _, path in row]
 
 
 def main():
     home = os.path.expanduser('~')
-    path, reason = newest(folders(platform.system(), home, os.environ))
+    dirs = folders(platform.system(), home, os.environ)
+    path, reason = newest(dirs)
     print(path or reason)
+    for other in burst(dirs)[1:] if path else []:
+        print('also: ' + other)
     return 0 if path else 1
 
 
