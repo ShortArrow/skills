@@ -29,7 +29,8 @@ const read = () => {
 try {
   const exitedAfter = JSON.parse(process.argv[3] ?? "null");
   const exited = () => (exitedAfter !== null && calls >= exitedAfter.calls ? exitedAfter.exit : null);
-  const port = await readDevToolsPort("DevToolsActivePort", { read, tries: 5, wait: 1, exited });
+  const options = JSON.parse(process.argv[4] ?? "null") ?? { tries: 5, wait: 1 };
+  const port = await readDevToolsPort("DevToolsActivePort", { read, ...options, exited });
   console.log(JSON.stringify({ port, calls }));
 } catch (e) {
   console.log(JSON.stringify({ error: e.message, code: e.code ?? null, calls }));
@@ -37,10 +38,12 @@ try {
 '''
 
 
-def port_after(*answers, exited=None):
-    """What readDevToolsPort returns or throws; exited is {'calls': n, 'exit': {...}}: Chrome has exited after n reads."""
+def port_after(*answers, exited=None, options=None):
+    """What readDevToolsPort returns or throws; exited is {'calls': n, 'exit': {...}}: Chrome has exited after n reads.
+
+    options replaces the five tries of 1 ms the other tests give it; {'wait': 0} leaves the count at its default."""
     url = 'file:///' + os.path.abspath(MODULE).replace('\\', '/').lstrip('/')
-    proc = subprocess.run(['node', '--input-type=module', '-e', SCRIPT, url, json.dumps(answers), json.dumps(exited)],
+    proc = subprocess.run(['node', '--input-type=module', '-e', SCRIPT, url, json.dumps(answers), json.dumps(exited), json.dumps(options)],
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout)
@@ -76,3 +79,8 @@ def test_chrome_that_exits_before_writing_the_port_is_reported_with_its_exit_and
     out = port_after({'error': 'ENOENT'}, exited={'calls': 2, 'exit': exit_info})
     assert out['calls'] == 2
     assert 'exited' in out['error'] and 'code 1' in out['error'] and 'No usable sandbox!' in out['error']
+
+
+def test_a_chrome_still_running_is_waited_for_past_150_reads():
+    slow = [{'error': 'ENOENT'}] * 200 + [{'text': '9222\n/devtools/browser/x\n'}]
+    assert port_after(*slow, options={'wait': 0}) == {'port': '9222', 'calls': 201}
