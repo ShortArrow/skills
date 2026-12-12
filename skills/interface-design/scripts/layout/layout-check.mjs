@@ -94,11 +94,14 @@ function serve(dir) {
  * The port in Chrome's DevToolsActivePort, once the file holds a whole first line.
  * Chrome creates the file before it has written it, and on Windows a read while it is
  * still open fails with EBUSY, so a missing, busy, empty or half-written file is read
- * again, up to `tries` times `wait` ms (15 s by default). Any other read error is thrown.
+ * again, up to `tries` times `wait` ms (120 s by default). Any other read error is thrown.
  * `exited` returns { code, signal, output } once Chrome has exited, else null; an exit ends
  * the wait with an error that carries the code and the tail of what Chrome printed.
+ * A Chrome that fails to start therefore ends the wait at once, and the count is only the
+ * limit on one that keeps running and never writes the file: a first start on a loaded
+ * machine has taken longer than 15 s.
  */
-export async function readDevToolsPort(portFile, { read = (f) => readFileSync(f, "utf8"), tries = 150, wait = 100, exited = () => null } = {}) {
+export async function readDevToolsPort(portFile, { read = (f) => readFileSync(f, "utf8"), tries = 1200, wait = 100, exited = () => null } = {}) {
   for (let i = 0; i < tries; i++) {
     try {
       const [port, rest] = read(portFile).split("\n", 2);
