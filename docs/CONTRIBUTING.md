@@ -350,17 +350,19 @@ a count of test runs or passes ("5 of 5", "41 passed") is not evidence,
 and a reason that is a test says whether all of it passed and what the test checks.
 The closing cases that had passed by naming a cost, and one of the question cases,
 were kept with their old wording of the cost as cases that must fail;
-every passing case was given a text that names an action taken.
+every passing go-ahead was given a text that names an action taken.
 On the prompts as they were, the 64 cases scored 99 of 128 at two runs each,
 and 28 of the 29 misses were 14 of the 15 new failing cases, passed both times;
-the fifteenth lacks an undo, which the old prompt asked for too.
+the fifteenth is the closing that names an action and no undo, which the old closing prompt refused too;
+the question with no undo passed, because the old question prompt took the undo as one way among several of naming a cost.
 On the new prompts the 64 scored 188 of 192 at three runs each:
 125 of 126 calls on failing cases and 63 of 66 on passing ones.
 The first wording only named the rule,
 and in a separate replay of six runs per case the closing's judge still passed a declared cost 3 or 4 times in 6;
 saying what to look for, a harm named, an action already taken and the undo as three separate things,
 brought the five closings that declare a cost to 15 of 15 failed in the last run,
-and the question that declares one to 2 of 3.
+and the question that declares one to 2 of 3;
+the English closing, once a count in its opening line was taken out, passed 1 time in 6 in a later replay.
 The ordered check cost something elsewhere, measured at twelve runs of one case:
 a request for the user's hands that names no action failed 12 of 12 before and 9 of 12 after,
 and 12 of 12 again once that shape was named among the failures.
