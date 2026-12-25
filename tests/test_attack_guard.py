@@ -285,6 +285,7 @@ def test_the_table_is_portable(tmp_path):
             assert 'any_command' in rule or 'line' in rule, ('a reader that skips newer keys would match every line', rule)
         patterns += rule.get('arguments', []) + rule.get('flag_then_value', [])
         patterns += [p for listed in rule.get('then_only_refused_arguments', {}).values() for p in listed]
+        patterns += list(rule.get('inline_flags', {}).values())
         patterns += [rule[k] for k in ('first_argument', 'not_first_argument', 'stop_at', 'line', 'runs_path', 'runnable',
                                        'script_flags', 'stop_flags', 'interpreter_value_flags', 'value_flags') if k in rule]
     for p in patterns:

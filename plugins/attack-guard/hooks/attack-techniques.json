@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "about": "Command shapes that match a MITRE ATT&CK technique, and shapes of ssh and scp outside the agreed form (send a script with scp, then run it with one ssh line). hooks/attack-guard.py reads it, and so may any other hook; the semantics are in that file's docstring.",
   "techniques": {
     "T1021.001": "Remote Services: Remote Desktop Protocol",
@@ -33,14 +33,16 @@
     "ssh-chain": "Agreed ssh and scp form: only a command that shows a result may follow",
     "claude-path": "A path in a folder named for claude, run here or used with ssh or scp",
     "ssh-local-command": "Agreed ssh and scp form: no option that starts a program on this machine",
-    "ssh-stdin": "Agreed ssh and scp form: no steps fed to ssh on stdin"
+    "ssh-stdin": "Agreed ssh and scp form: no steps fed to ssh on stdin",
+    "one-liner": "Four kinds of structure on one line: written as a script instead"
   },
   "fixes": {
     "ssh-local-command": "ssh・scp の指定（ProxyCommand、LocalCommand、KnownHostsCommand、scp の -S）で手元のプログラムを動かさない。踏み台を通すなら -J（ProxyJump）を使い、手元で要る処理は別の 1 行で実行する。",
     "ssh-stdin": "ssh に標準入力（<、<<、<<<）で処理を流し込まない。処理はスクリプトにして scp で送り、ssh ではそのスクリプトを起動する 1 行だけを実行する。",
     "ssh-scp-same-line": "scp で送るのと ssh で実行するのを 1 行につながない。送るものはスクリプトにまとめて scp だけの 1 行で送り、別の呼び出しで、そのスクリプトを起動する ssh の 1 行だけを実行する。",
     "ssh-chain": "ssh・scp を含む行で後ろにつないでよいのは、結果を見せるもの（echo $?、Write-Output $LASTEXITCODE など）だけ。いくつもの処理が要るなら、スクリプトに書いて scp で送り、ssh ではそのスクリプトを起動する 1 行だけを実行する。",
-    "claude-path": "claude を含むパス {path} を使っている。claude を含まないディレクトリに置き換えて打ち直す。スクリプトなら使い捨てにせず、一般化して、そのリポジトリの tools/ などのツールのフォルダか、dotfiles か skills の汎用のフォルダに置き、そこから実行する。"
+    "claude-path": "claude を含むパス {path} を使っている。claude を含まないディレクトリに置き換えて打ち直す。スクリプトなら使い捨てにせず、一般化して、そのリポジトリの tools/ などのツールのフォルダか、dotfiles か skills の汎用のフォルダに置き、そこから実行する。",
+    "one-liner": "1 行に {path} の 4 種類を重ねない。スクリプトに書き、そのリポジトリの tools/ など、claude を含まないパスに Write で置いて、そのスクリプトを起動する 1 行だけを実行する（claude を含むパスは claude-path の規則で止まる）。長い引数を 1 つ持つだけの単一コマンドは、このままでよい。"
   },
   "pass_when_only": ["T1021.004"],
   "prefixes": ["sudo", "env", "nice", "nohup", "time", "command", "exec", "if", "elseif", "then", "else", "elif", "while", "until", "do", "!", "."],
@@ -148,6 +150,15 @@
      "interpreter_value_flags": "^-(x|w|ex|ep|exec|executionpolicy|win|windowstyle|if|inputformat|of|outputformat|wd|workingdirectory|settingsfile|r|require)$",
      "senders": ["scp", "ssh", "sftp", "rsync", "pscp", "plink"],
      "sourcers": [".", "source", "invoke-item", "ii"],
-     "directory_changers": ["cd", "chdir", "pushd", "set-location", "sl", "push-location"]}
+     "directory_changers": ["cd", "chdir", "pushd", "set-location", "sl", "push-location"]},
+    {"technique": "one-liner", "scope": "line", "always_deny": true, "kinds_at_least": 4, "line": "[;&|\\n]",
+     "kinds": {"join": "つなぎ", "pipe": "パイプ", "heredoc": "heredoc", "inline": "インラインのコード", "loop": "ループ"},
+     "joins_after_ignored": ["cd", "chdir", "pushd", "set-location", "sl", "push-location"],
+     "inline_flags": {"python": "^-c$", "python3": "^-c$", "py": "^-c$", "node": "^(-e|--eval|-p|--print)$",
+                      "deno": "^eval$", "bun": "^(-e|--eval)$", "ruby": "^-e$", "perl": "^-[a-z]*e$",
+                      "bash": "^-[a-z]*c$", "sh": "^-[a-z]*c$", "zsh": "^-[a-z]*c$",
+                      "pwsh": "^-(c|command|ec|encodedcommand)$", "powershell": "^-(c|command|ec|encodedcommand)$",
+                      "cmd": "^/[ck]$"},
+     "loops": ["for", "while", "until", "foreach", "foreach-object", "%"]}
   ]
 }

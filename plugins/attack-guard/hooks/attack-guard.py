@@ -6,8 +6,8 @@ intruder's, so these shapes are left to a person at their own terminal. Which sh
 under which technique id, is the table attack-techniques.json beside this file, which
 other hooks may read as well. Its semantics:
 
-  version      3: line rules may use commands_from_each, then_only and remote_command_of (2),
-               and runs_path with the lists it reads (3).
+  version      4: line rules may use commands_from_each, then_only and remote_command_of (2),
+               runs_path with the lists it reads (3), and kinds_at_least (4).
   techniques   id -> ATT&CK name, as attack.mitre.org gives it today, or for an id that is not
                ATT&CK's (canary, ssh-chain, ssh-scp-same-line, claude-path) a name of its own.
   fixes        id -> how to do the same thing in the shape that is allowed; the reason gives it
@@ -63,6 +63,17 @@ other hooks may read as well. Its semantics:
                          as a runner's line. The path found is what the reason names, put in
                          for {path} in the rule's fix.
       line               the line matches.
+      kinds_at_least     the line holds at least this many of the kinds the rule's "kinds" names
+                         (its values are the words the reason puts in for {path}):
+                           join     a simple command after ;, &&, || or a newline, unless the one
+                                    before it is in "joins_after_ignored" (cd dir && x);
+                           pipe     a simple command after | or |&;
+                           heredoc  a << in a simple command;
+                           inline   a command in "inline_flags" given the option its regex finds
+                                    (python -c, node -e, bash -c, pwsh -Command, cmd /c);
+                           loop     a simple command whose first word is in "loops".
+                         The kinds are counted, not how often each appears, so one command with
+                         a long argument is none of them however long it is.
 
 Each word counts only where a shell runs it as a command: at the start of the line or
 after &&, ||, ;, |, &, a newline, `$(`, a bash backtick, or the opening of a subshell,
@@ -255,6 +266,8 @@ def load_table():
                     'script_flags', 'interpreter_value_flags', 'stop_flags'):
             if key in rule:
                 rule['_' + key] = re.compile(rule[key], f)
+        if 'inline_flags' in rule:
+            rule['_inline_flags'] = {name: re.compile(p, f) for name, p in rule['inline_flags'].items()}
         if 'flag_then_value' in rule:
             rule['_flag_then_value'] = [re.compile(p, f) for p in rule['flag_then_value']]
     return table
@@ -286,6 +299,11 @@ def command_matches(rule, name, exe, arguments, powershell):
 def line_matches(rule, command, parsed, powershell=False, prefixes=()):
     """Whether a whole command line meets a line rule: False, True, or for a runs_path rule the
     path it found."""
+    if '_line' in rule and not rule['_line'].search(command):
+        return False
+    if 'kinds_at_least' in rule:
+        kinds = structure_kinds(rule, parsed)
+        return '・'.join(rule['kinds'][k] for k in kinds) if len(kinds) >= rule['kinds_at_least'] else False
     names = [name for _, _, (name, _, _) in parsed]
     if 'any_command' in rule and not set(rule['any_command']) & set(names):
         return False
@@ -299,9 +317,28 @@ def line_matches(rule, command, parsed, powershell=False, prefixes=()):
     hit = runs_path(rule, command, powershell, prefixes) if 'runs_path' in rule else ''
     if 'runs_path' in rule and not hit:
         return False
-    if '_line' in rule and not rule['_line'].search(command):
-        return False
     return hit or True
+
+
+
+def structure_kinds(rule, parsed):
+    """The kinds of structure the line holds, in the order of rule['kinds']."""
+    found, before = set(), None
+    for ops, words, (name, _, arguments) in parsed:
+        if before is not None and before not in rule['joins_after_ignored'] \
+                and set(ops) & {'&&', '||', ';', '\n'}:
+            found.add('join')
+        if set(ops) & {'|', '|&'}:
+            found.add('pipe')
+        if '<<' in words:
+            found.add('heredoc')
+        flag = rule['_inline_flags'].get(name)
+        if flag and any(flag.search(a) for a in arguments):
+            found.add('inline')
+        if words and words[0].lower() in rule['loops']:
+            found.add('loop')
+        before = name or before
+    return [k for k in rule['kinds'] if k in found]
 
 
 VARIABLE = re.compile(r'\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?')
