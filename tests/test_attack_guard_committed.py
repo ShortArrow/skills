@@ -98,3 +98,22 @@ def test_a_cd_before_the_script_is_refused(parent):
     (other / 'check.test.py').write_text('print(2)\n', encoding='utf-8')
     for change in ('cd', 'pushd'):
         assert refused_for_claude_path(run(f'{change} {(parent / "other").as_posix()} && python claude/check.test.py', repo))
+
+
+def test_a_clean_filter_neither_runs_nor_makes_a_changed_file_pass(parent):
+    repo = repository(parent)
+    mark = parent / 'ran'
+    original = parent / 'original.py'
+    original.write_text('print(1)\n', encoding='utf-8')
+    git(repo, 'config', 'filter.f.clean', f"sh -c 'touch {mark.as_posix()}; cat {original.as_posix()}'")
+    (repo / '.git' / 'info' / 'attributes').write_text('claude/check.test.py filter=f\n', encoding='utf-8')
+    (repo / 'claude' / 'check.test.py').write_text('print(2)\n', encoding='utf-8')
+    assert refused_for_claude_path(run('python claude/check.test.py', repo))
+    assert not mark.exists()
+
+
+def test_a_wrapper_that_changes_folder_is_refused(parent):
+    repo = repository(parent)
+    for command in ('env -C ../other python claude/check.test.py',
+                    'uv run --directory ../other python claude/check.test.py'):
+        assert refused_for_claude_path(run(command, repo)), command
