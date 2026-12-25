@@ -570,7 +570,8 @@ A script a git repository has committed and not changed since is passed over (`c
 so a repository that keeps its own hooks and their tests in a folder named `claude/` can run them;
 the repository's own folder must not be one the rule finds, so a clone kept under `~/.claude` or `%TEMP%\claude` is refused as before,
 and what ssh and scp send still counts.
-The file's bytes are compared with the blob HEAD holds, so a file marked skip-worktree and rewritten is refused,
+The file's bytes are compared with the blob HEAD holds, with no clean filter run, so a file marked skip-worktree and rewritten is refused
+and a filter in `.git/config` neither runs nor makes a changed file match,
 and nothing passes after a `cd` or `pushd` on the line, where a relative path no longer means what it does in the call's directory.
 This loosens the rule in one place:
 whoever can commit to the repository decides which files pass, which is the owner and, while the signing key is unlocked, the agent;

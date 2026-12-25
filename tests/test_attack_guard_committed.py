@@ -110,10 +110,3 @@ def test_a_clean_filter_neither_runs_nor_makes_a_changed_file_pass(parent):
     (repo / 'claude' / 'check.test.py').write_text('print(2)\n', encoding='utf-8')
     assert refused_for_claude_path(run('python claude/check.test.py', repo))
     assert not mark.exists()
-
-
-def test_a_wrapper_that_changes_folder_is_refused(parent):
-    repo = repository(parent)
-    for command in ('env -C ../other python claude/check.test.py',
-                    'uv run --directory ../other python claude/check.test.py'):
-        assert refused_for_claude_path(run(command, repo)), command

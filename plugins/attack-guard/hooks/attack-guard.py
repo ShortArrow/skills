@@ -412,15 +412,20 @@ def committed_file(rule, path, cwd):
                                   capture_output=True, timeout=3)
         except (OSError, subprocess.SubprocessError):
             return None
-        return done.stdout.decode('utf-8', 'replace').strip() if done.returncode == 0 else None
+        return done.stdout if done.returncode == 0 else None
 
-    top = git('rev-parse', '--show-toplevel')
+    top = (git('rev-parse', '--show-toplevel') or b'').decode('utf-8', 'replace').strip()
     if not top or rule['_runs_path'].search(top + '/'):
         return False
-    # The bytes are compared with HEAD's blob, so a file marked skip-worktree or assume-unchanged
-    # and then rewritten is not taken for the committed one.
-    blob = git('rev-parse', '--verify', '--quiet', 'HEAD:./' + name)
-    return blob is not None and git('hash-object', '--', name) == blob
+    # The bytes are compared here with HEAD's blob, so a file marked skip-worktree or assume-unchanged
+    # and then rewritten is not taken for the committed one, and no clean filter git would run
+    # (a program named in .git/config) runs. A checkout with CRLF line endings matches its LF blob.
+    blob = git('cat-file', 'blob', 'HEAD:./' + name)
+    if blob is None:
+        return False
+    with open(full, 'rb') as f:
+        data = f.read()
+    return data == blob or data.replace(b'\r\n', b'\n') == blob
 
 
 OUTPUT_REDIRECT = re.compile(r'^(\d*|&)>>?(&\d*)?$')
