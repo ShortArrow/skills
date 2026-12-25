@@ -492,3 +492,29 @@ def test_publish_detection_stays_fast_on_repeated_options():
         hook.publishes(command)
         assert time.perf_counter() - started < 0.5, command[:12]
     assert hook.publishes('git -c k=v -C dir --no-pager push')
+
+
+def test_a_folder_or_branch_named_for_a_consultee_does_not_outrun_every_verifier():
+    """A worktree named tree-codex, or a branch codex-review-x, puts the name in every later command.
+
+    Each such command then counts as a fresh consultation, so a verifier is outrun by the next
+    git status and the gate never opens: the cost is no longer one verification but all of them.
+    """
+    entries = [prompt('ask codex'), *consulted('b1', 'codex exec "review the diff"'),
+               *background('t2', 'Verify: the review claims')]
+    for n, command in enumerate(['cd /v/repo/target/tree-codex && git status --short',
+                                 'git log -1 --oneline codex-review-refactor',
+                                 'git rev-parse --short origin/refactor/codex-review',
+                                 'wc -c codex-report.txt', 'ls ask-gemini copilot-notes']):
+        entries += consulted(f'b{n + 3}', command, text='ok')
+    assert publish('git push', entries) is None
+
+
+def test_a_script_named_for_a_consultee_is_still_a_consultation():
+    """A wrapper such as codex-run.sh asks the model; a hyphenated name is excused only when it is not a script."""
+    for command in ['sh codex-run.sh "review the diff"', './ask-gemini.ps1 q', 'python copilot-ask.py q',
+                    'npx -y @google/gemini-cli -p hi', 'bunx @google/gemini-cli -p x', 'gemini-cli -p hi',
+                    './codex-aarch64-apple-darwin exec q', './codex-x86_64-unknown-linux-musl exec q',
+                    'github-copilot-cli what-the-shell "x"', 'copilot-cli ask q']:
+        entries = [prompt('ask'), *consulted('b1', command)]
+        assert publish('git push', entries) is not None, command
