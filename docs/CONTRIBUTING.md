@@ -567,6 +567,26 @@ so `S=<scratchpad>; python $S/x.py` matches.
 The rule's lists (`interpreters`, `senders`, `sourcers` and the rest) are in the table,
 and its `line` key keeps a reader that skips the keys version 3 added to lines that name such a folder.
 
+The table also holds `one-liner`:
+a line that puts four kinds of structure together is refused on every machine,
+and its reason hands it back to be written as a script in the repository's `tools/` or another folder whose path lacks `claude`,
+then run with one line.
+The kinds are commands joined with `;`, `&&`, `||` or a newline (a join after `cd` does not count),
+a pipe, a heredoc, code handed to an interpreter inline (`python -c`, `node -e`, `bash -c`, `pwsh -Command`, `cmd /c`)
+and a loop (`for`, `while`, `foreach`, `ForEach-Object`).
+Kinds are counted rather than length or the number of each,
+so a single command with one long argument, such as a prompt or a pull request body, passes however long it is,
+and so does the usual way of writing a script, a heredoc into a file followed by the line that runs it.
+The cutoff of four was set from the Bash and PowerShell calls recorded on one development machine, 64,095 of them read in session order on 2026-12-25.
+Of those, 218 came back refused by a hook, the auto-mode classifier or a hook timeout, or failed on an unclosed quote, and were retyped as the next call.
+No count of structure separated those from the rest:
+at every count the share refused stayed between 0.3 and 1.1 percent.
+Four kinds came nearest, at about three times the base rate,
+and it refuses 1.8 percent of the recorded calls (865 of 46,425 in `tools/attack-guard-replay.py`) to catch 5 percent of the refused ones;
+three kinds would refuse 21 percent.
+The rule's lists (`kinds`, `joins_after_ignored`, `inline_flags`, `loops`) and the cutoff are in the table,
+and its `line` key, which needs a `;`, `&`, `|` or newline, keeps a reader that skips the key version 4 added to lines that could hold four kinds.
+
 Every script hook command runs in bash and ends in `|| true`, except attack-guard's, which blocks when it fails.
 A Python hook starts through `hooks/run-python.sh`,
 which takes python3 or python, whichever runs as Python 3:
