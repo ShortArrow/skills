@@ -566,6 +566,16 @@ The line's own variables are put in before matching,
 so `S=<scratchpad>; python $S/x.py` matches.
 The rule's lists (`interpreters`, `senders`, `sourcers` and the rest) are in the table,
 and its `line` key keeps a reader that skips the keys version 3 added to lines that name such a folder.
+A script a git repository has committed and not changed since is passed over (`committed_files_pass`),
+so a repository that keeps its own hooks and their tests in a folder named `claude/` can run them;
+the repository's own folder must not be one the rule finds, so a clone kept under `~/.claude` or `%TEMP%\claude` is refused as before,
+and what ssh and scp send still counts.
+The file's bytes are compared with the blob HEAD holds, so a file marked skip-worktree and rewritten is refused,
+and nothing passes after a `cd` or `pushd` on the line, where a relative path no longer means what it does in the call's directory.
+This loosens the rule in one place:
+whoever can commit to the repository decides which files pass, which is the owner and, while the signing key is unlocked, the agent;
+what is lost is that an agent could commit a throwaway script into a repository's `claude/` folder and run it from there.
+The check asks git only when the rule has already found such a path, so other calls cost nothing more.
 
 Every script hook command runs in bash and ends in `|| true`, except attack-guard's, which blocks when it fails.
 A Python hook starts through `hooks/run-python.sh`,

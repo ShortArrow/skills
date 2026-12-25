@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 5,
   "about": "Command shapes that match a MITRE ATT&CK technique, and shapes of ssh and scp outside the agreed form (send a script with scp, then run it with one ssh line). hooks/attack-guard.py reads it, and so may any other hook; the semantics are in that file's docstring.",
   "techniques": {
     "T1021.001": "Remote Services: Remote Desktop Protocol",
@@ -137,7 +137,7 @@
                    "out-string", "format-table", "ft", "format-list", "fl", "measure-object", "measure", "convertfrom-json"],
      "then_only_refused_arguments": {"rg": ["^--pre(=|$)"], "sort": ["^-[bdfghiMnRrsuz]*o", "^--output(=|$)"]},
      "remote_command_of": ["ssh", "plink"]},
-    {"technique": "claude-path", "scope": "line", "always_deny": true,
+    {"technique": "claude-path", "scope": "line", "always_deny": true, "committed_files_pass": true,
      "line": "claude[^\\\\/\\s'\"]*[\\\\/]|[\\\\/:][^\\\\/\\s'\".]*claude[^\\\\/\\s'\".]*(\\s|'|\"|$)",
      "runs_path": "claude[^\\\\/\\s]*[\\\\/]",
      "sent_path": "claude[^\\\\/\\s'\"]*[\\\\/]|[\\\\/:][^\\\\/\\s'\".]*claude[^\\\\/\\s'\".]*(\\s|'|\"|$)",

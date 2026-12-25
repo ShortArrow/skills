@@ -6,8 +6,8 @@ intruder's, so these shapes are left to a person at their own terminal. Which sh
 under which technique id, is the table attack-techniques.json beside this file, which
 other hooks may read as well. Its semantics:
 
-  version      3: line rules may use commands_from_each, then_only and remote_command_of (2),
-               and runs_path with the lists it reads (3).
+  version      5: line rules may use commands_from_each, then_only and remote_command_of (2),
+               runs_path with the lists it reads (3), and committed_files_pass (5).
   techniques   id -> ATT&CK name, as attack.mitre.org gives it today, or for an id that is not
                ATT&CK's (canary, ssh-chain, ssh-scp-same-line, claude-path) a name of its own.
   fixes        id -> how to do the same thing in the shape that is allowed; the reason gives it
@@ -62,6 +62,10 @@ other hooks may read as well. Its semantics:
                          A file a > redirect writes is not run, and Start-Process's file is read
                          as a runner's line. The path found is what the reason names, put in
                          for {path} in the rule's fix.
+      committed_files_pass  a path runs_path finds is passed over when, read against the call's
+                         working directory, it is a file a git repository has committed and not
+                         changed since, and the repository's own folder is not one runs_path
+                         finds; what a sender sends still counts.
       line               the line matches.
 
 Each word counts only where a shell runs it as a command: at the start of the line or
@@ -283,7 +287,7 @@ def command_matches(rule, name, exe, arguments, powershell):
     return True
 
 
-def line_matches(rule, command, parsed, powershell=False, prefixes=()):
+def line_matches(rule, command, parsed, powershell=False, prefixes=(), cwd=None):
     """Whether a whole command line meets a line rule: False, True, or for a runs_path rule the
     path it found."""
     names = [name for _, _, (name, _, _) in parsed]
@@ -296,7 +300,8 @@ def line_matches(rule, command, parsed, powershell=False, prefixes=()):
         return False
     if 'then_only' in rule and only_results_follow(rule, parsed):
         return False
-    hit = runs_path(rule, command, powershell, prefixes) if 'runs_path' in rule else ''
+    committed = (lambda p: committed_file(rule, p, cwd)) if rule.get('committed_files_pass') and cwd else (lambda p: False)
+    hit = runs_path(rule, command, powershell, prefixes, committed) if 'runs_path' in rule else ''
     if 'runs_path' in rule and not hit:
         return False
     if '_line' in rule and not rule['_line'].search(command):
@@ -308,12 +313,18 @@ VARIABLE = re.compile(r'\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?')
 POWERSHELL_ASSIGNMENT = re.compile(r'^\$(?:env:)?([A-Za-z_][A-Za-z0-9_]*)=')
 
 
-def runs_path(rule, command, powershell, prefixes):
+def runs_path(rule, command, powershell, prefixes, committed=lambda path: False):
     """The path a simple command on the line runs or sends that rule['_runs_path'] finds (or, for
     ssh and scp, rule['_sent_path'] anywhere in their arguments, the other machine's side too),
-    or '' when there is none."""
+    or '' when there is none. A path committed(path) is true for is not run from a folder for
+    claude, so it is passed over; what ssh and scp send is not."""
     path, sent_path, variables, moved_in = rule['_runs_path'], rule['_sent_path'], {}, ''
-    sender_on_line, substitution_reads = False, ''
+    sender_on_line, substitution_reads, changed_directory = False, '', False
+    kept = committed
+
+    def committed(p):
+        """After any cd the shell resolves a relative path somewhere the hook cannot follow."""
+        return not changed_directory and kept(p)
 
     def expanded(word):
         return VARIABLE.sub(lambda m: variables.get(m.group(1).lower(), m.group(0)), word)
@@ -349,14 +360,15 @@ def runs_path(rule, command, powershell, prefixes):
         arguments = not_written_to(arguments)
         stdin = [b for a, b in zip(arguments, arguments[1:]) if a == '<'] + [a[1:] for a in arguments if a.startswith('<') and len(a) > 1]
         if name in rule['directory_changers']:
+            changed_directory = True
             moved_in = arguments[0] if arguments and path.search(arguments[0] + '/') else ''
             continue
         if set(ops) & {'$(', '`'}:
             substitution_reads = substitution_reads or found(arguments + stdin)
         runnable = rule['_runnable'].search(written) and not stored_only
-        if runnable and path.search(written):
+        if runnable and path.search(written) and not committed(written):
             return written
-        if runnable and here(written) and re.search(r'[\\/]', written):
+        if runnable and here(written) and re.search(r'[\\/]', written) and not committed(os.path.join(moved_in, written)):
             return moved_in
         if name in rule['senders']:
             sender_on_line = True
@@ -370,15 +382,45 @@ def runs_path(rule, command, powershell, prefixes):
             hit = found(arguments)
         else:
             hit = found(stdin) if name in rule['interpreters'] else ''
-        if hit:
+        if hit and not committed(hit):
             return hit
         if name in rule['interpreters']:
             script = interpreter_script(rule, arguments)
-            if script and path.search(script):
+            if script and path.search(script) and not committed(script):
                 return script
-            if script and here(script):
+            if script and here(script) and not committed(os.path.join(moved_in, script)):
                 return moved_in
     return substitution_reads if sender_on_line else ''
+
+
+
+def committed_file(rule, path, cwd):
+    """Whether path, read against cwd, is a file a git repository has committed and that has not
+    changed since, in a repository whose own folder the rule's runs_path does not find: a script
+    kept in a repository's claude/ folder, not one written for the moment in a folder for claude."""
+    msys = re.match(r'^/([a-zA-Z])(/.*)?$', path)
+    if os.name == 'nt' and msys:
+        path = msys.group(1) + ':' + (msys.group(2) or '/')
+    full = os.path.join(cwd, os.path.expanduser(path))
+    if not os.path.isfile(full):
+        return False
+    folder, name = os.path.split(os.path.abspath(full))
+
+    def git(*args):
+        try:
+            done = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', folder, *args],
+                                  capture_output=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.decode('utf-8', 'replace').strip() if done.returncode == 0 else None
+
+    top = git('rev-parse', '--show-toplevel')
+    if not top or rule['_runs_path'].search(top + '/'):
+        return False
+    # The bytes are compared with HEAD's blob, so a file marked skip-worktree or assume-unchanged
+    # and then rewritten is not taken for the committed one.
+    blob = git('rev-parse', '--verify', '--quiet', 'HEAD:./' + name)
+    return blob is not None and git('hash-object', '--', name) == blob
 
 
 OUTPUT_REDIRECT = re.compile(r'^(\d*|&)>>?(&\d*)?$')
@@ -480,7 +522,7 @@ def inner_command(runner, arguments):
     return None if file is None else ' '.join([file] + listed)
 
 
-def matches(tool, command, table=None, depth=0):
+def matches(tool, command, table=None, depth=0, cwd=None):
     """[(technique id, the simple command or the line)] for every rule command meets, in order;
     a command a runner is handed (cmd /c, bash -c, pwsh -Command, Start-Process) is read as well."""
     table = table or TABLE_RULES
@@ -499,9 +541,9 @@ def matches(tool, command, table=None, depth=0):
                 inner = inner_command(runner, arguments)
                 if inner:
                     tool_inside = 'PowerShell' if runner['parse_as'] == 'powershell' else 'Bash'
-                    found += matches(tool_inside, inner, table, depth + 1)
+                    found += matches(tool_inside, inner, table, depth + 1, cwd)
     for rule in table['rules']:
-        hit = rule.get('scope') == 'line' and line_matches(rule, command, parsed, powershell, table['prefixes'])
+        hit = rule.get('scope') == 'line' and line_matches(rule, command, parsed, powershell, table['prefixes'], cwd)
         if hit:
             found.append((rule['technique'], hit if isinstance(hit, str) else command.strip()))
             if rule.get('always_deny'):
@@ -585,7 +627,7 @@ def refuse_as_broken(what):
 
 def decide(data):
     tool, command = data.get('tool_name', ''), data['tool_input']['command']
-    found = matches(tool, command)
+    found = matches(tool, command, cwd=data.get('cwd') or os.getcwd())
     if not found:
         return
     refused = ('!deny', '') in found

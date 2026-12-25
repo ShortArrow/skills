@@ -82,3 +82,19 @@ def test_a_repository_inside_a_folder_for_claude_is_refused(parent):
 def test_a_committed_script_sent_with_scp_is_still_refused(parent):
     repo = repository(parent)
     assert refused_for_claude_path(run('scp claude/check.test.py host.example.invalid:/tmp/', repo))
+
+
+def test_a_file_git_was_told_not_to_watch_is_refused_once_changed(parent):
+    repo = repository(parent)
+    git(repo, 'update-index', '--skip-worktree', 'claude/check.test.py')
+    (repo / 'claude' / 'check.test.py').write_text('print(2)\n', encoding='utf-8')
+    assert refused_for_claude_path(run('python claude/check.test.py', repo))
+
+
+def test_a_cd_before_the_script_is_refused(parent):
+    repo = repository(parent)
+    other = parent / 'other' / 'claude'
+    other.mkdir(parents=True)
+    (other / 'check.test.py').write_text('print(2)\n', encoding='utf-8')
+    for change in ('cd', 'pushd'):
+        assert refused_for_claude_path(run(f'{change} {(parent / "other").as_posix()} && python claude/check.test.py', repo))
