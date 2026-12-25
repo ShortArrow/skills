@@ -42,6 +42,14 @@ a false flag costs one Verify: subagent that finds nothing, a miss lets a claim 
 observed leave the session. Three structural exclusions remain, each text no shell would
 run: a heredoc body (keeping the opener's line, since `cat <<EOF | codex exec -`
 consults on it), the text after an unquoted `#`, and a path segment after the name.
+A name joined to another word by a hyphen is not counted either: a worktree named
+tree-codex or a branch named codex-review put the name in every later command, and
+each was a fresh report, so the gate never opened however many verifiers ran. That
+is where a false flag cost more than one verification. Two kinds of hyphenated name
+still count, because they run a model: a script whose name carries the consultee
+(codex-run.sh), and a program whose own name has the hyphen (gemini-cli,
+github-copilot-cli, a codex release file such as codex-x86_64-unknown-linux-musl).
+A hyphenated wrapper with neither an extension nor one of those names is missed.
 
 Two automated security reviews then found parser differentials, all in the only step
 that can hide a call: a `<<` inside quotes or after a `#` read as a heredoc opener, and
@@ -81,9 +89,22 @@ DELEGATING_TOOLS = ('Agent', 'Task', 'Workflow')
 # shell command. That is all: the looseness is the design, and the module
 # docstring above holds why — three narrower rules were each broken, shell text
 # cannot be classified reliably, and a false flag costs one verification while a
-# miss costs the guarantee. The only exclusions are structural, below.
-CONSULT = re.compile(r'\b(codex|copilot|gemini)(?:\.exe|\.cmd)?\b(?![\w.-]*[/\\])',
+# miss costs the guarantee. The only exclusions are structural, below, and one of
+# spelling: a name joined to another word by a hyphen (tree-codex, codex-review,
+# codex-report.txt, ask-gemini) names a folder, a branch or a file, and none of the
+# three programs is spelled that way. Without it the cost was not one verification:
+# in a worktree or on a branch so named every later command was a fresh report, so
+# no number of verifiers opened the gate. A script so named (codex-run.sh) still
+# counts, because a wrapper is how such a name reaches the program; that shape was
+# on this machine's record.
+CONSULT = re.compile(r'(?<![\w-])(codex|copilot|gemini)(?:\.exe|\.cmd)?(?![\w-])(?![\w.-]*[/\\])',
                      re.IGNORECASE)
+SCRIPT_NAMED = re.compile(r'[\w.-]*(codex|copilot|gemini)[\w.-]*\.(?:sh|bash|ps1|py|js|mjs|cjs|cmd|bat|exe)\b'
+                          # Programs whose own names carry a hyphen: the Gemini CLI package run through
+                          # npx or bunx, the older Copilot CLI, and codex release files named for a platform.
+                          r'|(?<![\w-])(?:github-)?(copilot|gemini)-cli\b'
+                          r'|(?<![\w-])(codex)-(?:x86_64|aarch64|arm64|amd64|i686)\b',
+                          re.IGNORECASE)
 # A heredoc body is text being written, not commands to run, so a fixture or a
 # skill body quoting `codex exec` is not a call. Only the body is dropped, never
 # the opener's own line, because `cat <<EOF | codex exec -` consults on it.
@@ -155,9 +176,9 @@ def consultation(block):
         return None
     command = (block.get('input') or {}).get('command') or ''
     for part in segments(without_heredoc_bodies(command)):
-        found = CONSULT.search(part)
+        found = CONSULT.search(part) or SCRIPT_NAMED.search(part)
         if found:
-            return f'consultation: {found.group(1).lower()}'
+            return f'consultation: {next(g for g in found.groups() if g).lower()}'
     return None
 
 
