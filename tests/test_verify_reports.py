@@ -492,3 +492,113 @@ def test_publish_detection_stays_fast_on_repeated_options():
         hook.publishes(command)
         assert time.perf_counter() - started < 0.5, command[:12]
     assert hook.publishes('git -c k=v -C dir --no-pager push')
+
+
+# Branches a mutation run found unobserved: each test below fails when one
+# condition in the hook is negated, dropped or swapped.
+
+
+def flagged(command, shell='Bash'):
+    entries = [prompt('ask'), *consulted('b1', command)]
+    entries[1]['message']['content'][0]['name'] = shell
+    return publish('git push', entries) is not None
+
+
+def test_a_short_option_before_push_is_still_a_push():
+    assert hook.publishes('git -p push')
+
+
+def test_a_verification_and_a_task_are_known_by_their_names():
+    assert publish('git push', [*REPORTED, *background('v', 'Verification of the parser fix')]) is None
+    assert publish('git push', [launch('t1', 'Fix the parser', name='Task'), returned('t1')])
+
+
+def test_a_consultee_named_in_capitals_is_labelled_in_lower_case():
+    out = publish('git push', [prompt('ask'), *consulted('b1', 'CODEX exec q')])
+    assert '"consultation: codex"' in out['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_a_shift_is_no_heredoc_even_when_its_operand_later_stands_alone():
+    assert flagged('x=$((1<<b))\ncodex exec q\nb')
+
+
+def test_an_escape_inside_quotes_keeps_a_heredoc_opener_quoted():
+    # Bash: the escaped quote leaves `<<EOF` inside the string, so nothing is held.
+    assert flagged('echo "a \\" <<EOF"\ncodex exec q\nEOF')
+    # Bash: no escape in single quotes, so `<<EOF` is a real opener and the line is body.
+    assert not flagged("cat 'a\\' <<EOF\ncodex exec q\nEOF")
+
+
+def test_a_backslash_beside_a_hash_keeps_the_text():
+    assert flagged('echo "a\\\\" # ; codex exec q', shell='PowerShell')
+
+
+def test_either_block_comment_delimiter_alone_keeps_the_text():
+    assert flagged('a <# b # ; codex exec q', shell='PowerShell')
+    assert flagged('a #> ; codex exec q', shell='PowerShell')
+
+
+def test_a_hash_starts_a_comment_only_at_the_start_of_a_word():
+    assert flagged('echo a#b ; codex exec q')
+    assert not flagged('# codex exec q')
+
+
+def test_only_the_users_own_words_start_a_turn():
+    later = [
+        {'type': 'user', 'isMeta': True, 'message': {'role': 'user', 'content': 'caveat'}},
+        {'type': 'assistant', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'done'}]}},
+        returned('t9'),
+        {'type': 'user', 'toolUseResult': 'x', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'r'}]}},
+        {'type': 'user', 'message': {'role': 'user'}},
+    ]
+    for entry in later:
+        assert stop([*REPORTED, entry]), entry
+
+
+def test_a_result_whose_record_is_not_a_mapping_is_still_a_report():
+    entry = returned('t1')
+    entry['toolUseResult'] = 'Error: something'
+    assert publish('git push', [launch('t1', 'Fix the parser'), entry])
+
+
+def test_only_a_task_notification_announces_a_report():
+    quoted = {'type': 'attachment', 'attachment': {'type': 'queued_command', 'prompt': (
+        '<tool-use-id>t1</tool-use-id><status>completed</status>')}}
+    assert publish('git push', [launch('t1', 'Fix the parser'), launched('t1'), quoted]) is None
+
+
+def test_a_status_with_surrounding_space_still_completes():
+    assert publish('git push', [launch('t1', 'Fix the parser'), launched('t1'), notified('t1', '\ncompleted\n')])
+
+
+def test_a_verification_in_the_same_entry_as_a_report_covers_it():
+    both = notified('t1')
+    both['attachment']['prompt'] += notified('v1')['attachment']['prompt']
+    entries = [launch('t1', 'Fix the parser'), launched('t1'),
+               launch('v1', 'Verify: parser fix'), launched('v1'), both]
+    assert publish('git push', entries) is None
+
+
+def test_names_shows_five_and_counts_the_rest():
+    assert hook.names(list('abcde')) == '"a", "b", "c", "d", "e"'
+    assert hook.names(list('abcdef')) == '"a", "b", "c", "d", "e" and 1 more'
+
+
+def test_the_process_stays_silent_on_payloads_it_cannot_use(tmp_path):
+    transcript = tmp_path / 's.jsonl'
+    transcript.write_text('\n'.join(json.dumps(e) for e in VERIFIED), encoding='utf-8')
+    for raw in ['not json', '[1]', json.dumps({'tool_input': {'command': 'git push'}}),
+                json.dumps({'transcript_path': None, 'tool_input': {'command': 'git push'}}),
+                json.dumps({'transcript_path': str(transcript), 'tool_input': {'command': 'git push'}})]:
+        run = subprocess.run([sys.executable, HOOK, 'publish'], input=raw, capture_output=True, text=True)
+        assert run.returncode == 0 and run.stdout == '', raw
+
+
+def test_a_result_without_text_does_not_start_a_turn():
+    bare = {'type': 'user', 'message': {'role': 'user', 'content': [
+        {'type': 'tool_result', 'tool_use_id': 'x', 'content': 'ok'}]}}
+    assert stop([*REPORTED, bare])
+
+
+def test_a_notification_for_a_call_never_seen_is_ignored():
+    assert publish('git push', [prompt('go'), notified('elsewhere')]) is None
