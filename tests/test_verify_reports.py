@@ -622,3 +622,19 @@ def test_a_message_typed_into_another_pane_that_names_a_consultee_is_not_a_consu
                     "herdr agent prompt main 'gemini には回さないで'"):
         entries = [prompt('relay'), *consulted('b1', command)]
         assert publish('git push', entries) is None, command
+
+
+def test_a_question_typed_into_a_pane_that_runs_a_consultee_is_not_counted_either():
+    """The hook cannot see what runs in the target pane: asking a pane that runs codex is
+    missed, whether or not the text names it. Before the text was ignored this was missed
+    only when the text happened not to name a consultee."""
+    entries = [prompt('relay'), *consulted('b1', 'herdr agent prompt codex-pane "codex, review the parser diff"')]
+    assert publish('git push', entries) is None
+
+
+def test_a_consultee_run_beside_a_pane_message_still_counts():
+    for command in ('herdr agent prompt 3 "relay" && codex exec "review"',
+                    'herdr agent prompt 3 "$(codex exec review)"',
+                    'herdr agent list; bash -c "codex exec review"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
