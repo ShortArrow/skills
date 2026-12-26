@@ -166,7 +166,7 @@ def load_names(run=run):
         parts = line.strip().replace('\\', '/').strip('/').split('/')
         if not parts or not parts[-1]:
             continue
-        if len(parts) == 4 and parts[0] == 'github.com' and parts[2].endswith(WORKTREES):
+        if len(parts) >= 4 and parts[0] == 'github.com' and parts[2].lower().endswith(WORKTREES):
             parts = parts[:2] + [parts[2][:-len(WORKTREES)]]
         if len(parts) == 3 and parts[0] == 'github.com':
             if (parts[1], parts[2]) not in clones:
