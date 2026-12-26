@@ -115,7 +115,7 @@ A fact with no reasoning leaves the user to draw the conclusion,
 and reasoning with no checked fact is an opinion. 「git remote -v で送り先が会社の org だと確かめました。org の全員に見えるので、会社のコードを誰に見せるかはあなたが決めることです」 has both.
 
 What tends to fall to the user, as examples and not a list to cite:
-something that reaches readers beyond the agent's work (text, a push to any remote, a pull request, a release, a publishing setting),
+something that reaches readers beyond the agent's work (text, a push to any remote, the company organisation's included, a pull request, a release, a publishing setting),
 an action that cannot be undone, a trade-off between UX and security,
 a fact only the user holds (where they want a thing, when it is due, which account, a taste with no evidence either way),
 a matter the user put on hold,
