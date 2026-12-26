@@ -623,3 +623,18 @@ def test_main_hands_the_pushed_remote_and_url_to_the_upstream_check(tmp_path, mo
         monkeypatch.setattr(sys, 'stdin', io.StringIO(push))
         assert hook.main(argv) == expected
     assert calls == [('origin', 'https://github.com/someone/fork.git')] * 2
+
+def test_the_names_behind_a_refusal_go_to_the_terminal_only(tmp_path):
+    """The person at the keyboard reads the words without --explain; logs still get ids."""
+    names = {'secretproj': 'private', 'other': 'ghq'}
+    found = [{'commit': 'c', 'path': 'a.md', 'line': 1, 'col': 1, 'id': ident('secretproj'), 'kind': 'private'}]
+    terminal = tmp_path / 'tty'
+    assert hook.tell_terminal(found, names, str(terminal))
+    assert terminal.read_text(encoding='utf-8') == f'pre-push: {ident("secretproj")} is secretproj\n'
+    assert 'secretproj' not in hook.report(found, 'allowed', 'repo-names.py')
+
+
+def test_no_terminal_leaves_only_the_ids(tmp_path):
+    """Under an agent or CI there is no terminal to open, and nothing else is written."""
+    found = [{'commit': 'c', 'path': 'a.md', 'line': 1, 'col': 1, 'id': ident('secretproj'), 'kind': 'private'}]
+    assert not hook.tell_terminal(found, {'secretproj': 'private'}, str(tmp_path / 'missing' / 'tty'))
