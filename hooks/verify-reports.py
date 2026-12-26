@@ -228,11 +228,28 @@ def consultation(block):
         return None
     command = (block.get('input') or {}).get('command') or ''
     for part in segments(without_heredoc_bodies(command)):
+        if is_pane_message(part):
+            continue
         found = CONSULT.search(DEFAULT_VALUE.sub('${ ', part))
         consultee = found.group(1).lower() if found else script_named(part)
         if consultee:
             return f'consultation: {consultee}'
     return None
+
+
+HERDR_PROMPT = re.compile(r'\s*(?:\S*[/\\])?herdr(?:\.exe)?\s+agent\s+prompt\s', re.IGNORECASE)
+
+
+def is_pane_message(part):
+    """Whether a command segment types a message into another herdr pane.
+
+    The program run is herdr, and the quoted text is a message for the agent in the
+    target pane, so a consultee named in it is not a call. The hook cannot see which
+    agent runs in the target pane, so a question typed into a pane that runs a
+    consultee is not counted either; a substitution inside the text is its own
+    segment and is still read.
+    """
+    return bool(HERDR_PROMPT.match(part))
 
 
 def without_heredoc_bodies(command):
