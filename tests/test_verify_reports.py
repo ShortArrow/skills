@@ -647,3 +647,14 @@ def test_a_pane_message_whose_quotes_the_two_shells_read_differently_is_still_re
                     'herdr agent prompt 3 "a\\" ; codex exec q ; echo "'):
         entries = [prompt('relay'), *consulted('b1', command)]
         assert publish('git push', entries), command
+
+
+def test_a_pane_message_with_typographic_quotes_or_a_lone_carriage_return_is_still_read():
+    """PowerShell closes a string at a curly quote and ends a statement at a lone CR,
+    so the call after either runs while the hook would read one quoted message."""
+    for command in ('herdr agent prompt 3 "x\u201c ; codex exec q ; echo \u201dy"',
+                    "herdr agent prompt 3 'x\u2019 ; codex exec q ; echo \u2018y'",
+                    'herdr agent prompt 3 \u201cx" ; codex exec q ; echo "y\u201d',
+                    'herdr agent prompt 3 "x"\rcodex exec q'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
