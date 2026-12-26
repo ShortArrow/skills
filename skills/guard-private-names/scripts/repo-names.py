@@ -6,7 +6,8 @@ The guard-private-names skill installs it; its SKILL.md says how.
 
 The names come from two places: the repositories `gh` lists for the signed-in
 account that are not public, and the clones `ghq list` finds, less those GitHub
-confirms are public. Each name is split into words at case changes, separators
+confirms are public. A worktree ghq lists as <repo>.worktrees/<folder> stands
+for <repo>: the folder is named for a branch or a task. Each name is split into words at case changes, separators
 and digits, and the words are looked up in `words.txt` (an English word list):
 a name with a word outside the list is matched however its words are joined and
 cased; a name of two or more listed words is matched only exactly as written; a
@@ -140,6 +141,11 @@ def _public_on_github(clones, run):
     return public
 
 
+# A worktree of <repo> sits at github.com/<owner>/<repo>.worktrees/<folder>; the folder
+# is named for a branch or a task, so the repository it belongs to is the name checked.
+WORKTREES = '.worktrees'
+
+
 def load_names(run=run):
     """name -> 'private' or 'ghq'. Raises NamesUnknown when gh cannot list the account's repositories."""
     names, public = {}, set()
@@ -155,19 +161,25 @@ def load_names(run=run):
         listed = run('ghq', 'list')
     except NamesUnknown:
         listed = ''
-    clones, others = [], []
+    clones, others, spellings = [], [], {}
     for line in listed.splitlines():
         parts = line.strip().replace('\\', '/').strip('/').split('/')
         if not parts or not parts[-1]:
             continue
+        if len(parts) >= 4 and parts[0] == 'github.com' and parts[2].lower().endswith(WORKTREES):
+            parts = parts[:2] + [parts[2][:-len(WORKTREES)]]
         if len(parts) == 3 and parts[0] == 'github.com':
-            clones.append((parts[1], parts[2]))
+            key = (parts[1].lower(), parts[2].lower())
+            if key not in spellings:
+                clones.append((parts[1], parts[2]))
+            spellings.setdefault(key, set()).add(parts[2])
         else:
             others.append(parts[-1])
     confirmed = _public_on_github(clones, run) if clones else set()
     for owner, name in clones:
         if (owner, name) not in confirmed:
-            names.setdefault(name, 'ghq')
+            for spelling in sorted(spellings[(owner.lower(), name.lower())]):
+                names.setdefault(spelling, 'ghq')
     for name in others:
         names.setdefault(name, 'ghq')
     return {n: k for n, k in names.items() if len(n) >= MIN_LENGTH and n.lower() not in public}
