@@ -27,7 +27,9 @@ const read = () => {
   return a.text;
 };
 try {
-  const port = await readDevToolsPort("DevToolsActivePort", { read, tries: 5, wait: 1 });
+  const exitedAfter = JSON.parse(process.argv[3] ?? "null");
+  const exited = () => (exitedAfter !== null && calls >= exitedAfter.calls ? exitedAfter.exit : null);
+  const port = await readDevToolsPort("DevToolsActivePort", { read, tries: 5, wait: 1, exited });
   console.log(JSON.stringify({ port, calls }));
 } catch (e) {
   console.log(JSON.stringify({ error: e.message, code: e.code ?? null, calls }));
@@ -35,9 +37,10 @@ try {
 '''
 
 
-def port_after(*answers):
+def port_after(*answers, exited=None):
+    """What readDevToolsPort returns or throws; exited is {'calls': n, 'exit': {...}}: Chrome has exited after n reads."""
     url = 'file:///' + os.path.abspath(MODULE).replace('\\', '/').lstrip('/')
-    proc = subprocess.run(['node', '--input-type=module', '-e', SCRIPT, url, json.dumps(answers)],
+    proc = subprocess.run(['node', '--input-type=module', '-e', SCRIPT, url, json.dumps(answers), json.dumps(exited)],
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout)
@@ -66,3 +69,10 @@ def test_a_file_that_never_settles_ends_in_the_same_error_as_before():
 def test_any_other_read_error_is_not_retried():
     out = port_after({'error': 'EACCES'})
     assert out == {'error': 'EACCES', 'code': 'EACCES', 'calls': 1}
+
+
+def test_chrome_that_exits_before_writing_the_port_is_reported_with_its_exit_and_output():
+    exit_info = {'code': 1, 'signal': None, 'output': 'No usable sandbox!'}
+    out = port_after({'error': 'ENOENT'}, exited={'calls': 2, 'exit': exit_info})
+    assert out['calls'] == 2
+    assert 'exited' in out['error'] and 'code 1' in out['error'] and 'No usable sandbox!' in out['error']

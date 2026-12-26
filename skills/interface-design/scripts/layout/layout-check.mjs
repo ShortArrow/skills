@@ -95,8 +95,10 @@ function serve(dir) {
  * Chrome creates the file before it has written it, and on Windows a read while it is
  * still open fails with EBUSY, so a missing, busy, empty or half-written file is read
  * again, up to `tries` times `wait` ms (15 s by default). Any other read error is thrown.
+ * `exited` returns { code, signal, output } once Chrome has exited, else null; an exit ends
+ * the wait with an error that carries the code and the tail of what Chrome printed.
  */
-export async function readDevToolsPort(portFile, { read = (f) => readFileSync(f, "utf8"), tries = 150, wait = 100 } = {}) {
+export async function readDevToolsPort(portFile, { read = (f) => readFileSync(f, "utf8"), tries = 150, wait = 100, exited = () => null } = {}) {
   for (let i = 0; i < tries; i++) {
     try {
       const [port, rest] = read(portFile).split("\n", 2);
@@ -104,9 +106,25 @@ export async function readDevToolsPort(portFile, { read = (f) => readFileSync(f,
     } catch (error) {
       if (error.code !== "EBUSY" && error.code !== "ENOENT") throw error;
     }
+    const exit = exited();
+    if (exit) {
+      const how = exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`;
+      throw new Error(`Chrome exited (${how}) before opening its debugging port: ${exit.output.trim() || "(no output)"}`);
+    }
     await sleep(wait);
   }
   throw new Error("Chrome did not open its debugging port");
+}
+
+/** Chrome's exit, once it has exited, with the last 2000 characters it printed. */
+function watchExit(proc) {
+  let output = "";
+  let exit = null;
+  const keep = (chunk) => { output = (output + chunk).slice(-2000); };
+  proc.stdout?.on("data", keep);
+  proc.stderr?.on("data", keep);
+  proc.on("exit", (code, signal) => { exit = { code, signal }; });
+  return () => (exit ? { ...exit, output } : null);
 }
 
 async function launch(chromePath) {
@@ -115,8 +133,8 @@ async function launch(chromePath) {
   try { setPriority(19); } catch {}
   const profile = mkdtempSync(join(tmpdir(), "layout-chrome-"));
   const proc = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
-    "--no-first-run", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
-  const port = await readDevToolsPort(join(profile, "DevToolsActivePort"));
+    "--no-first-run", "--hide-scrollbars", "about:blank"], { stdio: ["ignore", "pipe", "pipe"] });
+  const port = await readDevToolsPort(join(profile, "DevToolsActivePort"), { exited: watchExit(proc) });
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
   await new Promise((ok, ng) => { ws.onopen = ok; ws.onerror = ng; });
