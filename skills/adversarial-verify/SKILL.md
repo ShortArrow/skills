@@ -92,6 +92,65 @@ A reading obtained from another vendor's model through the shell is a report of 
 and the gate counts it as one.
 `consultation-path` holds how it is recognised and what the recognition was measured against.
 
+## What the verifier ran, apart from what it read
+
+A verifier's finding is a claim too,
+and the two kinds it makes do not weigh the same.
+A finding the verifier reproduced comes with the command it typed and what came back,
+so the author can run the same line and see the same thing.
+A finding it reached by reading alone varies with the model and with how the request was worded,
+and it is where invented defects and findings too fine to matter come from;
+acting on each of them costs a round of rework that fixes nothing.
+
+So the verifier's report has two headings,
+and every finding is a list item under one of them:
+
+~~~~
+## Reproduced
+
+- must-fix: the suite stops at the time limit on the second file.
+
+  ```
+  $ python -m pytest tests/test_a.py
+  1 failed in 600.01s
+  ```
+
+## Read only
+
+- should-fix: the docstring says seconds where the code takes milliseconds.
+~~~~
+
+A finding is a list item at the left margin that begins with its label:
+must-fix, should-fix or nit.
+Under Reproduced, each finding is followed by its own fenced block,
+holding the command on a line that begins with the shell's prompt (`$`, `PS>`, `C:\dir>`) and at least one line of what it printed.
+A command that prints nothing gets `; echo $?` appended,
+so the block shows what came back.
+Under Read only, no finding is must-fix:
+the verifier either reproduces it and moves it up,
+or reports it as should-fix or nit.
+A section with nothing in it says "None." as a paragraph.
+The author treats a Read only finding as a place to look,
+not as a defect, until a command shows it.
+
+`scripts/check-report.py` checks the form.
+It refuses a report without both headings,
+a finding under any other heading or before the first,
+a finding whose label is not one of the three,
+a finding under Reproduced that has no command and output,
+a must-fix under Read only, and a fence left open.
+It also refuses the words must-fix outside a fenced block,
+on one line or broken across two,
+except as the label of a finding under Reproduced,
+so a must-fix cannot sit in a paragraph,
+a nested item or another finding's text.
+Ask the verifier to run it on its report before handing the report back,
+and run it again on the report received.
+It checks the form a careful verifier keeps and is no guard against one who means to get past it:
+it cannot tell whether the output shown came from the command shown,
+or whether the command exercises the finding and is not a `cat` of the code that was read.
+Rerunning one of the commands is the probe for both.
+
 ## /adversarial-verify on your own conclusion
 
 Before presenting a conclusion, in order:
