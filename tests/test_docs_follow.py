@@ -62,6 +62,8 @@ def test_a_test_is_neither_wherever_it_lives():
                  'web/__tests__/menu.mjs', 'web/test/menu.js', 'web/spec/menu.json',
                  'web/menu.test.ts', 'web/menu.spec.mjs', 'scripts/Invoke-Run.Tests.ps1'):
         check(f'{path} is neither', hook.classify(path), None)
+    for path in ('scripts/menu.test.js', 'scripts/menu.spec.mjs', 'hooks/menu.test.cjs', 'hooks/menu.spec.ts'):
+        check(f'{path}, named as a test inside a surface folder, is neither', hook.classify(path), None)
     check('a script beside a test is still a surface', hook.classify('.github/scripts/editorconfig_check.py'), 'surface')
     check('a hook is still a surface', hook.classify('hooks/attest.py'), 'surface')
     check('a page under a spec folder is still a document', hook.classify('docs/spec/api.md'), 'document')
