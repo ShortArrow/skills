@@ -237,30 +237,29 @@ def consultation(block):
     return None
 
 
-HERDR_PROMPT = re.compile(r'\s*(?:\S*[/\\])?herdr(?:\.exe)?\s+agent\s+prompt\s', re.IGNORECASE)
-
-
-# PowerShell closes a string at a curly quote and ends a statement at a lone CR;
-# segments() knows neither, so where they appear the message's end is not known.
-POWERSHELL_ONLY_BREAK = re.compile('[\u2018\u2019\u201a\u201b\u201c\u201d\u201e]|\r(?!\n)')
+# The one form passed over: herdr, a target, one quoted message and herdr's own
+# wait options, and nothing else. Inside the message nothing may end it early or
+# run a command in either shell: no $, backtick, backslash or other quote, no
+# curly quote, which PowerShell closes a string at, and no lone CR, which ends a
+# PowerShell statement. Each of those was once a way past the gate, and listing
+# them left the next one open, so whatever is not this form is read as a command.
+PANE_MESSAGE = re.compile(
+    r'\s*(?:[^\s"\'`$;&|<>]*[/\\])?herdr(?:\.exe)?\s+agent\s+prompt\s+[\w:.@-]+\s+'
+    r'(?:"[^"$`\\\r\u2018-\u201e]*"|\'[^\'\r\u2018-\u201e]*\')'
+    r'(?:\s+--wait|\s+--until\s+\w+)*\s*', re.IGNORECASE)
 
 
 def is_pane_message(part):
-    """Whether a command segment types a message into another herdr pane.
+    """Whether a command segment only types a message into another herdr pane.
 
     The program run is herdr, and the quoted text is a message for the agent in the
     target pane, so a consultee named in it is not a call. The hook cannot see which
     agent runs in the target pane, so a question typed into a pane that runs a
-    consultee is not counted either; a substitution inside the text is its own
-    segment and is still read.
-
-    Where the segment holds an escape character the two shells read differently,
-    where its quotes end is not known: in PowerShell `"C:\\temp\\" ; codex exec q`
-    closes the string at the backslash and runs the call. Such a segment is read
-    as any other command, which costs a flag on a message that held a backslash.
+    consultee is not counted either. Only the plain form in PANE_MESSAGE is passed
+    over; any other segment that starts with herdr is read as any other command,
+    which costs a flag on a message written another way.
     """
-    return (bool(HERDR_PROMPT.match(part)) and not AMBIGUOUS_ESCAPE.search(part)
-            and not POWERSHELL_ONLY_BREAK.search(part))
+    return bool(PANE_MESSAGE.fullmatch(part))
 
 
 def without_heredoc_bodies(command):
