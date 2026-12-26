@@ -515,6 +515,28 @@ def test_a_script_named_for_a_consultee_is_still_a_consultation():
     for command in ['sh codex-run.sh "review the diff"', './ask-gemini.ps1 q', 'python copilot-ask.py q',
                     'npx -y @google/gemini-cli -p hi', 'bunx @google/gemini-cli -p x', 'gemini-cli -p hi',
                     './codex-aarch64-apple-darwin exec q', './codex-x86_64-unknown-linux-musl exec q',
-                    'github-copilot-cli what-the-shell "x"', 'copilot-cli ask q']:
+                    'github-copilot-cli what-the-shell "x"', 'copilot-cli ask q',
+                    '${tool:-codex} exec q', '${tool-copilot} -p q', 'zsh ask-gemini.zsh q',
+                    'ruby codex-run.rb q', 'python copilot-review.pyw q',
+                    'npx -y @google/gemini-cli@latest -p q', 'x=codex-cli.sh; sh $x']:
         entries = [prompt('ask'), *consulted('b1', command)]
         assert publish('git push', entries) is not None, command
+
+
+def test_a_path_through_a_hyphenated_name_or_a_longer_word_is_not_a_consultation():
+    """A folder named like a script or a program, a backup copy, or a name inside a longer word runs nothing."""
+    entries = [prompt('ask codex'), *consulted('b1', 'codex exec "review the diff"'),
+               *background('t2', 'Verify: the review claims')]
+    for n, command in enumerate(['cd gemini-cli/src', 'ls tree-codex.sh/src', 'cd codex.exe/src',
+                                 'cat mycodexfile.py', 'ls codex-run.sh.bak', 'echo codex-x86_64.log']):
+        entries += consulted(f'b{n + 3}', command, text='ok')
+    assert publish('git push', entries) is None
+
+
+def test_a_long_command_is_read_in_linear_time():
+    """The hook reads every shell call of the session, so a regex that backtracks makes it time out."""
+    import time
+    for command in ('a' * 20000, 'codex-' * 3000, 'x-' * 10000 + '.sh'):
+        started = time.perf_counter()
+        hook.consultation({'type': 'tool_use', 'name': 'Bash', 'input': {'command': command}})
+        assert time.perf_counter() - started < 0.5, command[:12]
