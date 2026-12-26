@@ -34,16 +34,18 @@ A bump of the pin is a fresh review, written over the entry.
 ## yomiyasu
 
 - **Source.** The fork `ShortArrow/yomiyasu`, ref `shortarrow`,
-  pinned at `003c30eb5fa89120902f00002012e82af2f20fd7`,
+  pinned at `e91e7ed2ffee95463d4b578466722da5cbfdaf93`,
   the commit the submodule `vendor/yomiyasu` records.
-  The fork is upstream `nanaism/yomiyasu` v3.0.0 plus one paragraph and the folder `references/local/`;
+  The fork is upstream `nanaism/yomiyasu` at `c49d5f1` (its `plugin.json` says 3.2.3) plus one paragraph,
+  the folder `references/local/` and two test files;
   editing upstream's `SKILL.md` instead would conflict at every upstream release.
 - **License.** MIT, Copyright (c) 2026 nanaism,
   with `UNICODE-LICENSE.txt` alongside.
-- **Tests.** Three of upstream's tests fail on Windows,
-  identically on the fork and on a clean upstream v3.0.0 worktree:
-  two from line endings converted to CRLF on checkout,
-  one in the retry test.
+- **Tests.** On Windows, with line endings converted to CRLF on checkout and four workers,
+  twenty of upstream's tests fail on the fork and on a clean upstream `c49d5f1` worktree alike.
+  Five more fail in some runs and pass in others on both sides,
+  in `test_v200_check_harden.py`, `test_v200_hook.py` and `test_v211_textsafety.py`.
+  The cause of neither group was examined.
 - **Not recorded.** No adoption review of identity or executable content was written when the plugin was added.
 
 ## stylelint (development only)
