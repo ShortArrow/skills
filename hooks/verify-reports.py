@@ -83,6 +83,18 @@ VERIFIER = re.compile(
     r'^\s*(?:re-?)?verif(?:y|ication)\b|\bskeptic\b|\badversarial(?:ly)?\b|\brefute\b|\bfact-?check|\bcross-?check',
     re.IGNORECASE)
 NOTIFIED = re.compile(r'<tool-use-id>([^<]+)</tool-use-id>.*?<status>([^<]+)</status>', re.DOTALL)
+# A background agent's end reaches the transcript three ways, and the one above,
+# naming the call, is the last of them: its report comes first, as a message from
+# the agent, then a notice naming only its task id. A publish between them was
+# refused although the verifier had reported, so all three count; the agent id
+# is tied to its call by the launch result.
+# Only the harness's own entries count: a hand-back is a meta user entry that opens
+# with the harness's preamble, and a task-id notice is in a reminder attachment.
+# The same text typed, pasted or attached as a file would otherwise open the gate.
+HANDED_BACK = re.compile(r'Another Claude session sent a message:\s*'
+                         r'<agent-message from="([^"]+)">\s*\[Subagent hand-back\]')
+NOTICE_ATTACHMENTS = ('critical_system_reminder', 'queued_command')
+TASK_FINISHED = re.compile(r'<task-id>([^<]+)</task-id>\s*<status>([^<]+)</status>')
 DELEGATING_TOOLS = ('Agent', 'Task', 'Workflow')
 
 # A consultation is recognised by the consultee's name appearing as a word in a
@@ -366,7 +378,7 @@ def segments(command):
 
 def reports(entries):
     """(index, description, is_verification) for every completed delegated call, in order."""
-    calls = {}
+    calls, agents, finishing = {}, {}, {}
     synchronous = set()
     found = []
     for i, entry in enumerate(entries):
@@ -374,22 +386,55 @@ def reports(entries):
         for block in content if isinstance(content, list) else []:
             consulted = consultation(block)
             if consulted:
-                calls[block['id']] = consulted
+                calls[block['id']] = f'{consulted}: {shown_command(block)}'
                 synchronous.add(block['id'])
             if block.get('type') == 'tool_use' and block.get('name') in DELEGATING_TOOLS:
                 calls[block['id']] = (block.get('input') or {}).get('description') or block['name']
                 if block.get('name') != 'Workflow':
                     synchronous.add(block['id'])
+            result = entry.get('toolUseResult')
+            if block.get('type') == 'tool_result' and isinstance(result, dict) and result.get('agentId'):
+                agents[result['agentId']] = block.get('tool_use_id')
             if block.get('type') == 'tool_result' and block.get('tool_use_id') in synchronous:
                 result = entry.get('toolUseResult')
                 if not (isinstance(result, dict) and result.get('isAsync')) and not block.get('is_error'):
                     found.append(i_report(i, calls[block['tool_use_id']]))
-        prompt = (entry.get('attachment') or {}).get('prompt')
-        if isinstance(prompt, str) and '<task-notification>' in prompt:
-            for use_id, status in NOTIFIED.findall(prompt):
-                if use_id in calls and status.strip() == 'completed':
-                    found.append(i_report(i, calls[use_id]))
+        for use_id, form in finished_calls(entry, agents):
+            if use_id not in calls:
+                continue
+            # One finish arrives in up to three forms; a form seen again is a new finish,
+            # as when a resumed agent reports a second time.
+            seen = finishing.get(use_id)
+            if seen is None or form in seen:
+                finishing[use_id] = {form}
+                found.append(i_report(i, calls[use_id]))
+            else:
+                seen.add(form)
     return found
+
+
+def finished_calls(entry, agents):
+    """(call id, form) for each delegated call an entry of the harness says has completed."""
+    attachment = entry.get('attachment') or {}
+    prompt = attachment.get('prompt')
+    if isinstance(prompt, str) and '<task-notification>' in prompt:
+        yield from ((u, 'call') for u, status in NOTIFIED.findall(prompt) if status.strip() == 'completed')
+    notices = [t for t in (prompt, attachment.get('content')) if isinstance(t, str)]
+    if attachment.get('type') in NOTICE_ATTACHMENTS:
+        for text in notices:
+            yield from ((agents[a], 'task') for a, status in TASK_FINISHED.findall(text)
+                        if status.strip() == 'completed' and a in agents)
+    content = (entry.get('message') or {}).get('content')
+    if entry.get('type') == 'user' and entry.get('isMeta') and isinstance(content, str):
+        found = HANDED_BACK.match(content)
+        if found and found.group(1) in agents:
+            yield agents[found.group(1)], 'hand-back'
+
+
+def shown_command(block):
+    """The consultation's command on one line, cut at 80 characters, so a refusal can be traced."""
+    command = ' '.join(((block.get('input') or {}).get('command') or '').split())
+    return command if len(command) <= 80 else command[:79] + '…'
 
 
 def i_report(index, description):
