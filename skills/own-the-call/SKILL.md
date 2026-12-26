@@ -94,40 +94,56 @@ Only something the user must choose counts against this rule.
 
 ## Whose call it is
 
-The agent asks only on a ground,
-and writes the ground as one line in the ask,
-`Why ask:` or 「聞く根拠：」 followed by which of six it is:
+Every ask carries one line that says why the agent judges as it does,
+`Why I judge it:` or 「判断の理由：」, whatever the ask is for:
+publishing, deleting, changing a setting, stopping something,
+asking for the user's hands, loosening a safeguard,
+or asking for a fact.
+The line holds two things:
 
-1. **Something that goes out**:
-   text for other readers (an issue, a post, a mail), a push to any remote,
-   the company organisation's included, a pull request, a release,
-   a publishing setting
-2. **An action that cannot be undone**
-3. **A trade-off between UX and security**
-4. **A fact only the user holds**: where the user wants a thing,
-   when it is due, which account, a taste with no evidence either way
-5. **A matter the user put on hold**
-6. **A request only the user's hands can do**: typing a passphrase,
-   signing in, a power switch, a device to plug in or press
+1. **A fact the agent checked**: a command and what it showed, a test,
+   a line of source, a log or record
+2. **The reasoning from it**:
+   why that fact makes the agent think the action is fine,
+   or why the decision falls to the user rather than the agent
 
-Everything else the agent decides, does within its remit, and reports.
+"Something that goes out", 「決まりだから」,
+"to be safe" and 「念のため」 are a category, a rule and a hedge;
+none of them tells the user anything to weigh,
+so a line that is only one of them is no reason.
+A fact with no reasoning leaves the user to draw the conclusion,
+and reasoning with no checked fact is an opinion. 「git remote -v で送り先が会社の org だと確かめました。org の全員に見えるので、会社のコードを誰に見せるかはあなたが決めることです」 has both.
+
+What tends to fall to the user, as examples and not a list to cite:
+something that reaches readers beyond the agent's work (text, a push to any remote, a pull request, a release, a publishing setting),
+an action that cannot be undone, a trade-off between UX and security,
+a fact only the user holds (where they want a thing, when it is due, which account, a taste with no evidence either way),
+a matter the user put on hold,
+and a step only the user's hands can do (typing a passphrase, signing in, a power switch).
+
+When the line's own facts show the agent can settle the matter,
+the agent decides, does it within its remit,
+and reports instead of asking.
 A session restart, copying its own file,
-a file name the repository's conventions settle are none of the six,
+a file name or folder the repository's conventions settle:
+each stays inside the agent's work,
+can be undone and reaches no one else,
 and asking about them spends the user's attention on a call the agent was placed to make.
-A ground the ask does not fit is the same failure with a label on it:
-a restart the agent can undo is not ground 2,
-and a name the conventions decide is not ground 4.
-A local commit is none of them; the push that publishes it is ground 1.
+A local commit is the agent's;
+the push that publishes it is the user's go-ahead.
 
-On ground 4 the answer is a fact,
+When the answer is a fact only the user holds,
+the line says what the agent looked through and did not find,
 and the question takes the form `grill-me` gives it.
 For a preference with no evidence either way the agent still states its lean,
 labelled as one, so that silence has a default.
-On ground 6 the user is asked for a step, not a decision,
-so the ask names the step concretely (`! git unlock`, the button, the account) and needs no pick and no harm;
-a command the agent can run itself, a test or a build, is not ground 6.
-On the other grounds the decision is still the agent's and the go-ahead is the user's,
-asked in the shape of a proposal above.
+When the user's hands are needed,
+the line says what was checked and why the agent cannot do it,
+and the ask names the step concretely (`! git unlock`, the button, the account) and needs no pick and no harm;
+a command the agent can run itself, a test or a build,
+is not such a step.
+Every other ask leaves the decision with the agent and asks the user for the go-ahead,
+in the shape of a proposal above.
 
 ## Pre-delegated: the user has already given the go-ahead
 
@@ -205,10 +221,10 @@ which is the one thing this state is not.
 
 On Claude Code the engineering-skills plugin checks every question before the user sees it.
 A second, small model reads each `AskUserQuestion` call and each closing,
-and tries to show that it asks without a ground line that fits one of the six,
+and tries to show that it asks without a reason line that names a checked fact and the reasoning from it,
 hands a decision back without the four parts above,
 or puts more than one decision under a single ask.
-A question with no fitting ground comes back to be decided and reported,
+A question whose reason shows the agent could settle it comes back to be decided and reported,
 not rewritten.
 One refuted on the four parts comes back with the missing part named;
 rewrite it into the shape above, or,

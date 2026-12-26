@@ -296,19 +296,24 @@ PreToolUse on `AskUserQuestion` with `continueOnBlock`,
 so a failing question comes back to the agent as the tool's error and is rewritten;
 the other, `hooks/own-the-call-judge.py`,
 runs at Stop beside the phrase list and reads the closing.
-Both first ask for the ground: a line in the ask,
-`Why ask:` or 「聞く根拠：」,
-naming which of `own-the-call`'s five it is,
-and refuse an ask with no ground line or one the ask does not fit;
-the refusal says to decide and report rather than to rewrite.
+Both first ask for the reason: a line in the ask,
+`Why I judge it:` or 「判断の理由：」,
+holding a fact the agent checked and why that fact makes the action fine or the decision the user's,
+and refuse a line that is only a category, a rule or a hedge,
+a fact with no reasoning, reasoning with no checked fact,
+or a reason whose own facts show the agent can settle the matter;
+that last refusal says to decide and report rather than to rewrite.
+The line replaced a category label (「聞く根拠：」 and one of six grounds) on 2026-12-26:
+the owner read 「外に出る文だからです」 as a rule recited, not a reason,
+and asked for the line to say what was checked and why that makes the action fine, for every kind of ask.
 The rule came from one evening's session that asked about a restart,
 copying its own mod and a file name,
 and was asked back why any of that needed the user.
-A question for a fact only the user holds passes on its ground line alone,
+A question for a fact only the user holds passes on its reason line alone,
 because that is `grill-me`'s and has no position to take.
 The question's prompt lives inline in the marketplace entry,
 the closing's in `hooks/own-the-call-judge.prompt.txt`,
-and `tests/own-the-call/judge-prompts.py` replays them on fixed questions and closings (21 at first, 64 now),
+and `tests/own-the-call/judge-prompts.py` replays them on fixed questions and closings (21 at first, 83 now),
 three times each; it scored 51 of 51 twice,
 after a first version had failed fact questions for not naming a cost.
 Later that day the four bundle cases were added:
