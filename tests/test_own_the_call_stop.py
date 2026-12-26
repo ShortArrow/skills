@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 HOOK = os.path.join(os.path.dirname(__file__), '..', 'hooks', 'own-the-call-stop.py')
 spec = importlib.util.spec_from_file_location('own_the_call_stop', HOOK)
 hook = importlib.util.module_from_spec(spec)
@@ -34,6 +36,19 @@ def test_blocks_english_hand_backs():
     assert verdict(stop('The body is updated.\n\nWhether to merge is up to you.'))
     assert verdict(stop('Tests pass.\n\nShall I push the branch?'))
     assert verdict(stop('Two options remain.\n\nWhich do you prefer?'))
+
+
+@pytest.mark.parametrize('closing', [
+    'マージするかはご判断ください。',
+    'A と B のどちらがよいですか。',
+    'この先はどうしますか。',
+    'ブランチを push しましょうか。',
+    'Whether to merge is your call.',
+    'Do you want me to push the branch?',
+    'Let me know if you would like the branch pushed.',
+])
+def test_blocks_each_hand_back_the_hook_lists(closing):
+    assert verdict(stop('本文を更新しました。\n\n' + closing))
 
 
 def test_allows_a_proposal_with_one_go_ahead():
