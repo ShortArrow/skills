@@ -169,7 +169,7 @@ def load_names(run=run):
         if len(parts) >= 4 and parts[0] == 'github.com' and parts[2].lower().endswith(WORKTREES):
             parts = parts[:2] + [parts[2][:-len(WORKTREES)]]
         if len(parts) == 3 and parts[0] == 'github.com':
-            if (parts[1], parts[2]) not in clones:
+            if (parts[1].lower(), parts[2].lower()) not in {(o.lower(), n.lower()) for o, n in clones}:
                 clones.append((parts[1], parts[2]))
         else:
             others.append(parts[-1])
