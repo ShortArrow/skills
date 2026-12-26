@@ -486,6 +486,8 @@ CLAUDE_PATH_MATCH = [
     ('Bash', f'python {TMP}/count.py --all'),
     ('Bash', f'python -I {TMP}/count.py'),
     ('Bash', f'S={TMP}; python $S/count.py'),
+    # Bash variable names are case-sensitive: $P is not $p.
+    ('Bash', f'P={TMP}/count.py; p=tools/count.py; python $P'),
     ('Bash', f'S="$TEMP/claude/0a1b/2c3d/scratchpad"; source $S/g.sh'),
     ('Bash', '. ~/.claude/hooks/env.sh'),
     ('Bash', f'cd {TMP} && bash run.sh'),
