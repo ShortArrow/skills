@@ -248,8 +248,13 @@ def is_pane_message(part):
     agent runs in the target pane, so a question typed into a pane that runs a
     consultee is not counted either; a substitution inside the text is its own
     segment and is still read.
+
+    Where the segment holds an escape character the two shells read differently,
+    where its quotes end is not known: in PowerShell `"C:\\temp\\" ; codex exec q`
+    closes the string at the backslash and runs the call. Such a segment is read
+    as any other command, which costs a flag on a message that held a backslash.
     """
-    return bool(HERDR_PROMPT.match(part))
+    return bool(HERDR_PROMPT.match(part)) and not AMBIGUOUS_ESCAPE.search(part)
 
 
 def without_heredoc_bodies(command):
