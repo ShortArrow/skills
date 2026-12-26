@@ -75,6 +75,13 @@ VERIFIER = re.compile(
     r'^\s*(?:re-?)?verif(?:y|ication)\b|\bskeptic\b|\badversarial(?:ly)?\b|\brefute\b|\bfact-?check|\bcross-?check',
     re.IGNORECASE)
 NOTIFIED = re.compile(r'<tool-use-id>([^<]+)</tool-use-id>.*?<status>([^<]+)</status>', re.DOTALL)
+# A background agent's end reaches the transcript three ways, and the one above,
+# naming the call, is the last of them: its report comes first, as a message from
+# the agent, then a notice naming only its task id. A publish between them was
+# refused although the verifier had reported, so all three count; the agent id
+# is tied to its call by the launch result.
+HANDED_BACK = re.compile(r'<agent-message from="([^"]+)">\s*\[Subagent hand-back\]')
+TASK_FINISHED = re.compile(r'<task-id>([^<]+)</task-id>\s*<status>([^<]+)</status>')
 DELEGATING_TOOLS = ('Agent', 'Task', 'Workflow')
 
 # A consultation is recognised by the consultee's name appearing as a word in a
@@ -304,7 +311,7 @@ def segments(command):
 
 def reports(entries):
     """(index, description, is_verification) for every completed delegated call, in order."""
-    calls = {}
+    calls, agents, done = {}, {}, set()
     synchronous = set()
     found = []
     for i, entry in enumerate(entries):
@@ -312,22 +319,45 @@ def reports(entries):
         for block in content if isinstance(content, list) else []:
             consulted = consultation(block)
             if consulted:
-                calls[block['id']] = consulted
+                calls[block['id']] = f'{consulted}: {shown_command(block)}'
                 synchronous.add(block['id'])
             if block.get('type') == 'tool_use' and block.get('name') in DELEGATING_TOOLS:
                 calls[block['id']] = (block.get('input') or {}).get('description') or block['name']
                 if block.get('name') != 'Workflow':
                     synchronous.add(block['id'])
+            result = entry.get('toolUseResult')
+            if block.get('type') == 'tool_result' and isinstance(result, dict) and result.get('agentId'):
+                agents[result['agentId']] = block.get('tool_use_id')
             if block.get('type') == 'tool_result' and block.get('tool_use_id') in synchronous:
                 result = entry.get('toolUseResult')
                 if not (isinstance(result, dict) and result.get('isAsync')) and not block.get('is_error'):
                     found.append(i_report(i, calls[block['tool_use_id']]))
-        prompt = (entry.get('attachment') or {}).get('prompt')
-        if isinstance(prompt, str) and '<task-notification>' in prompt:
-            for use_id, status in NOTIFIED.findall(prompt):
-                if use_id in calls and status.strip() == 'completed':
-                    found.append(i_report(i, calls[use_id]))
+        for use_id in finished_calls(entry, agents):
+            if use_id in calls and use_id not in done:
+                done.add(use_id)
+                found.append(i_report(i, calls[use_id]))
     return found
+
+
+def finished_calls(entry, agents):
+    """Ids of the delegated calls an entry says have completed, in any of the three forms."""
+    attachment = entry.get('attachment') or {}
+    texts = [t for t in (attachment.get('prompt'), attachment.get('content')) if isinstance(t, str)]
+    content = (entry.get('message') or {}).get('content')
+    if entry.get('type') == 'user' and isinstance(content, str):
+        texts.append(content)
+    for text in texts:
+        if '<task-notification>' in text:
+            yield from (u for u, status in NOTIFIED.findall(text) if status.strip() == 'completed')
+            yield from (agents[a] for a, status in TASK_FINISHED.findall(text)
+                        if status.strip() == 'completed' and a in agents)
+        yield from (agents[a] for a in HANDED_BACK.findall(text) if a in agents)
+
+
+def shown_command(block):
+    """The consultation's command on one line, cut at 80 characters, so a refusal can be traced."""
+    command = ' '.join(((block.get('input') or {}).get('command') or '').split())
+    return command if len(command) <= 80 else command[:79] + '…'
 
 
 def i_report(index, description):
