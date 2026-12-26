@@ -673,3 +673,18 @@ def test_only_a_plain_pane_message_is_passed_over():
                     "herdr agent prompt w1:p2 'gemini には回さないで' --wait --until done"):
         entries = [prompt('relay'), *consulted('b1', command)]
         assert publish('git push', entries) is None, command
+
+
+def test_a_plain_pane_message_has_only_a_path_before_herdr_and_spaces_between_words():
+    """PowerShell runs a script block written into the path (.{codex}/herdr) and ends a
+    statement at a CR between words, so either starts a consultee the message hides."""
+    for command in ('.{codex}/herdr agent prompt 3 "x"',
+                    '.{gemini}\\herdr agent prompt 3 "x" --wait',
+                    'herdr agent prompt 3 "x" --until\rcodex',
+                    'herdr agent prompt\rcodex\r"x"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
+    for command in ('C:/tools/herdr.exe agent prompt 3 "codex, look"',
+                    '.\\bin\\herdr agent prompt 3\t"codex, look"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries) is None, command
