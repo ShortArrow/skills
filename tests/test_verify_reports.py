@@ -638,3 +638,12 @@ def test_a_consultee_run_beside_a_pane_message_still_counts():
                     'herdr agent list; bash -c "codex exec review"'):
         entries = [prompt('relay'), *consulted('b1', command)]
         assert publish('git push', entries), command
+
+
+def test_a_pane_message_whose_quotes_the_two_shells_read_differently_is_still_read():
+    """In PowerShell a backslash is an ordinary character, so "C:\\temp\\" closes the string
+    and the call after it runs; Bash's reading makes it all one quoted message."""
+    for command in ('herdr agent prompt 3 "C:\\temp\\" ; codex exec q ; echo "done"',
+                    'herdr agent prompt 3 "a\\" ; codex exec q ; echo "'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
