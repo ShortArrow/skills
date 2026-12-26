@@ -236,7 +236,8 @@ def test_a_worktree_under_a_clone_is_not_a_repository_name():
     run = run_returning({
         'gh api --paginate': '',
         'ghq list': 'github.com/me/tool\ngithub.com/me/tool.worktrees/zod-4\n'
-                    'github.com/me/hidden.worktrees/fix-x\n',
+                    'github.com/me/hidden.worktrees/fix-x\ngithub.com/me/tool.worktrees/a/deeper\n'
+                    'github.com/me/Tool.Worktrees/zod-5\n',
         'gh api graphql': '{"data":{"r0":{"isPrivate":false},"r1":null}}',
     })
     assert hook.load_names(run) == {'hidden': 'ghq'}
