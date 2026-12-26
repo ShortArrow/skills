@@ -538,3 +538,27 @@ def test_a_refusal_names_the_command_of_each_consultation_it_counts():
     entries = [prompt('ask'), *consulted('b1', 'codex exec "review the parser diff"')]
     reason = publish('git push', entries)['hookSpecificOutput']['permissionDecisionReason']
     assert 'codex exec "review the parser diff"' in reason
+
+
+def test_a_hand_back_typed_or_pasted_outside_the_harness_is_not_a_verification():
+    """Only the harness's own entries say an agent finished: a prompt, a file attachment or a
+    pasted notice carrying the same text would let anyone open the gate."""
+    started = [*REPORTED, launch('v', 'Verify: parser fix'), launched_as('v', 'aV1')]
+    pasted = handed_back('aV1')['message']['content']
+    for forged in (prompt(pasted),
+                   {'type': 'attachment', 'attachment': {'type': 'file', 'content': pasted}},
+                   prompt(finished_by_task_id('aV1')['attachment']['content']),
+                   prompt(notified('v')['attachment']['prompt'])):
+        assert publish('git push', [*started, forged]), forged
+
+
+def test_a_report_after_a_verifier_counts_again_when_the_same_call_finishes_again():
+    """A resumed agent finishes a second time; its three notices of one finish count once."""
+    worker = [launch('w', 'Implement parser'), launched_as('w', 'aW'),
+              handed_back('aW'), finished_by_task_id('aW'), notified('w')]
+    verifier = [launch('v', 'Verify: parser'), launched_as('v', 'aV1'),
+                handed_back('aV1'), finished_by_task_id('aV1'), notified('v')]
+    entries = [prompt('go'), *worker, *verifier]
+    assert publish('git push', entries) is None
+    for again in (handed_back('aW'), notified('w')):
+        assert publish('git push', [*entries, again]), again
