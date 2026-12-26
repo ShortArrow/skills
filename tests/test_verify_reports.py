@@ -610,3 +610,81 @@ def test_a_long_command_is_read_in_linear_time():
         started = time.perf_counter()
         hook.consultation({'type': 'tool_use', 'name': 'Bash', 'input': {'command': command}})
         assert time.perf_counter() - started < 0.5, command[:12]
+
+
+def test_a_message_typed_into_another_pane_that_names_a_consultee_is_not_a_consultation():
+    """herdr agent prompt sends its quoted text to another pane; the program run is herdr.
+
+    The orchestrating session names the consultee in its instructions, and each such
+    message kept the gate shut as an unverified consultation that nobody had run.
+    """
+    for command in ('herdr agent prompt 3 "codex の指摘を検証して返して"',
+                    "herdr agent prompt main 'gemini には回さないで'"):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries) is None, command
+
+
+def test_a_question_typed_into_a_pane_that_runs_a_consultee_is_not_counted_either():
+    """The hook cannot see what runs in the target pane: asking a pane that runs codex is
+    missed, whether or not the text names it. Before the text was ignored this was missed
+    only when the text happened not to name a consultee."""
+    entries = [prompt('relay'), *consulted('b1', 'herdr agent prompt codex-pane "codex, review the parser diff"')]
+    assert publish('git push', entries) is None
+
+
+def test_a_consultee_run_beside_a_pane_message_still_counts():
+    for command in ('herdr agent prompt 3 "relay" && codex exec "review"',
+                    'herdr agent prompt 3 "$(codex exec review)"',
+                    'herdr agent list; bash -c "codex exec review"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
+
+
+def test_a_pane_message_whose_quotes_the_two_shells_read_differently_is_still_read():
+    """In PowerShell a backslash is an ordinary character, so "C:\\temp\\" closes the string
+    and the call after it runs; Bash's reading makes it all one quoted message."""
+    for command in ('herdr agent prompt 3 "C:\\temp\\" ; codex exec q ; echo "done"',
+                    'herdr agent prompt 3 "a\\" ; codex exec q ; echo "'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
+
+
+def test_a_pane_message_with_typographic_quotes_or_a_lone_carriage_return_is_still_read():
+    """PowerShell closes a string at a curly quote and ends a statement at a lone CR,
+    so the call after either runs while the hook would read one quoted message."""
+    for command in ('herdr agent prompt 3 "x\u201c ; codex exec q ; echo \u201dy"',
+                    "herdr agent prompt 3 'x\u2019 ; codex exec q ; echo \u2018y'",
+                    'herdr agent prompt 3 \u201cx" ; codex exec q ; echo "y\u201d',
+                    'herdr agent prompt 3 "x"\rcodex exec q'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
+
+
+def test_only_a_plain_pane_message_is_passed_over():
+    """Each new way of ending a string early was a way past the gate: a block comment,
+    Bash 5.3's ${ cmd; }, anything the quote walk does not know. Only the plain form,
+    a target and one quoted message, is passed over; anything else is read as before."""
+    for command in ('herdr agent prompt 3 <# " #> ; codex exec q ; echo \'"\'',
+                    'herdr agent prompt 3 x <# " #> ; codex exec q ; echo \'"\'',
+                    'herdr agent prompt 3 "${ codex exec q; }"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
+    for command in ('herdr agent prompt 3 "codex の指摘を検証して"',
+                    "herdr agent prompt w1:p2 'gemini には回さないで' --wait --until done"):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries) is None, command
+
+
+def test_a_plain_pane_message_has_only_a_path_before_herdr_and_spaces_between_words():
+    """PowerShell runs a script block written into the path (.{codex}/herdr) and ends a
+    statement at a CR between words, so either starts a consultee the message hides."""
+    for command in ('.{codex}/herdr agent prompt 3 "x"',
+                    '.{gemini}\\herdr agent prompt 3 "x" --wait',
+                    'herdr agent prompt 3 "x" --until\rcodex',
+                    'herdr agent prompt\rcodex\r"x"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
+    for command in ('C:/tools/herdr.exe agent prompt 3 "codex, look"',
+                    '.\\bin\\herdr agent prompt 3\t"codex, look"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries) is None, command

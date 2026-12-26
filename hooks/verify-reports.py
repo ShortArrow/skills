@@ -228,11 +228,39 @@ def consultation(block):
         return None
     command = (block.get('input') or {}).get('command') or ''
     for part in segments(without_heredoc_bodies(command)):
+        if is_pane_message(part):
+            continue
         found = CONSULT.search(DEFAULT_VALUE.sub('${ ', part))
         consultee = found.group(1).lower() if found else script_named(part)
         if consultee:
             return f'consultation: {consultee}'
     return None
+
+
+# The one form passed over: herdr, a target, one quoted message and herdr's own
+# wait options, and nothing else. Inside the message nothing may end it early or
+# run a command in either shell: no $, backtick, backslash or other quote, no
+# curly quote, which PowerShell closes a string at, and no lone CR, which ends a
+# PowerShell statement; only a path before herdr and spaces or tabs between
+# words, since PowerShell runs a script block in a path and ends at a CR. Each of those was once a way past the gate, and listing
+# them left the next one open, so whatever is not this form is read as a command.
+PANE_MESSAGE = re.compile(
+    r'[ \t]*(?:[\w:.~-]*[/\\])*herdr(?:\.exe)?[ \t]+agent[ \t]+prompt[ \t]+[\w:.@-]+[ \t]+'
+    r'(?:"[^"$`\\\r\u2018-\u201e]*"|\'[^\'\r\u2018-\u201e]*\')'
+    r'(?:[ \t]+--wait|[ \t]+--until[ \t]+\w+)*[ \t]*', re.IGNORECASE)
+
+
+def is_pane_message(part):
+    """Whether a command segment only types a message into another herdr pane.
+
+    The program run is herdr, and the quoted text is a message for the agent in the
+    target pane, so a consultee named in it is not a call. The hook cannot see which
+    agent runs in the target pane, so a question typed into a pane that runs a
+    consultee is not counted either. Only the plain form in PANE_MESSAGE is passed
+    over; any other segment that starts with herdr is read as any other command,
+    which costs a flag on a message written another way.
+    """
+    return bool(PANE_MESSAGE.fullmatch(part))
 
 
 def without_heredoc_bodies(command):
