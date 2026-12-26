@@ -226,6 +226,22 @@ def test_a_ghq_clone_confirmed_public_on_github_is_dropped():
     assert hook.load_names(run) == {'hidden': 'ghq', 'selfhosted': 'ghq'}
 
 
+def test_a_worktree_under_a_clone_is_not_a_repository_name():
+    """ghq lists github.com/<owner>/<repo>.worktrees/<folder> for a worktree of <repo>.
+
+    The folder is named for a branch or a task, such as zod-4, and was kept as a name
+    because the line is not an owner/repo pair; it refused a package version in a
+    lockfile. The worktree's repository is the one checked, public or not.
+    """
+    run = run_returning({
+        'gh api --paginate': '',
+        'ghq list': 'github.com/me/tool\ngithub.com/me/tool.worktrees/zod-4\n'
+                    'github.com/me/hidden.worktrees/fix-x\n',
+        'gh api graphql': '{"data":{"r0":{"isPrivate":false},"r1":null}}',
+    })
+    assert hook.load_names(run) == {'hidden': 'ghq'}
+
+
 def test_names_shorter_than_three_characters_are_ignored():
     run = run_returning({'gh api --paginate': 'ab\tprivate\nabc\tprivate\n', 'ghq list': ''})
     assert hook.load_names(run) == {'abc': 'private'}
