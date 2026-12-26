@@ -80,7 +80,12 @@ NOTIFIED = re.compile(r'<tool-use-id>([^<]+)</tool-use-id>.*?<status>([^<]+)</st
 # the agent, then a notice naming only its task id. A publish between them was
 # refused although the verifier had reported, so all three count; the agent id
 # is tied to its call by the launch result.
-HANDED_BACK = re.compile(r'<agent-message from="([^"]+)">\s*\[Subagent hand-back\]')
+# Only the harness's own entries count: a hand-back is a meta user entry that opens
+# with the harness's preamble, and a task-id notice is in a reminder attachment.
+# The same text typed, pasted or attached as a file would otherwise open the gate.
+HANDED_BACK = re.compile(r'Another Claude session sent a message:\s*'
+                         r'<agent-message from="([^"]+)">\s*\[Subagent hand-back\]')
+NOTICE_ATTACHMENTS = ('critical_system_reminder', 'queued_command')
 TASK_FINISHED = re.compile(r'<task-id>([^<]+)</task-id>\s*<status>([^<]+)</status>')
 DELEGATING_TOOLS = ('Agent', 'Task', 'Workflow')
 
@@ -311,7 +316,7 @@ def segments(command):
 
 def reports(entries):
     """(index, description, is_verification) for every completed delegated call, in order."""
-    calls, agents, done = {}, {}, set()
+    calls, agents, finishing = {}, {}, {}
     synchronous = set()
     found = []
     for i, entry in enumerate(entries):
@@ -332,26 +337,36 @@ def reports(entries):
                 result = entry.get('toolUseResult')
                 if not (isinstance(result, dict) and result.get('isAsync')) and not block.get('is_error'):
                     found.append(i_report(i, calls[block['tool_use_id']]))
-        for use_id in finished_calls(entry, agents):
-            if use_id in calls and use_id not in done:
-                done.add(use_id)
+        for use_id, form in finished_calls(entry, agents):
+            if use_id not in calls:
+                continue
+            # One finish arrives in up to three forms; a form seen again is a new finish,
+            # as when a resumed agent reports a second time.
+            seen = finishing.get(use_id)
+            if seen is None or form in seen:
+                finishing[use_id] = {form}
                 found.append(i_report(i, calls[use_id]))
+            else:
+                seen.add(form)
     return found
 
 
 def finished_calls(entry, agents):
-    """Ids of the delegated calls an entry says have completed, in any of the three forms."""
+    """(call id, form) for each delegated call an entry of the harness says has completed."""
     attachment = entry.get('attachment') or {}
-    texts = [t for t in (attachment.get('prompt'), attachment.get('content')) if isinstance(t, str)]
-    content = (entry.get('message') or {}).get('content')
-    if entry.get('type') == 'user' and isinstance(content, str):
-        texts.append(content)
-    for text in texts:
-        if '<task-notification>' in text:
-            yield from (u for u, status in NOTIFIED.findall(text) if status.strip() == 'completed')
-            yield from (agents[a] for a, status in TASK_FINISHED.findall(text)
+    prompt = attachment.get('prompt')
+    if isinstance(prompt, str) and '<task-notification>' in prompt:
+        yield from ((u, 'call') for u, status in NOTIFIED.findall(prompt) if status.strip() == 'completed')
+    notices = [t for t in (prompt, attachment.get('content')) if isinstance(t, str)]
+    if attachment.get('type') in NOTICE_ATTACHMENTS:
+        for text in notices:
+            yield from ((agents[a], 'task') for a, status in TASK_FINISHED.findall(text)
                         if status.strip() == 'completed' and a in agents)
-        yield from (agents[a] for a in HANDED_BACK.findall(text) if a in agents)
+    content = (entry.get('message') or {}).get('content')
+    if entry.get('type') == 'user' and entry.get('isMeta') and isinstance(content, str):
+        found = HANDED_BACK.match(content)
+        if found and found.group(1) in agents:
+            yield agents[found.group(1)], 'hand-back'
 
 
 def shown_command(block):
