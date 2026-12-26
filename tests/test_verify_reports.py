@@ -610,3 +610,15 @@ def test_a_long_command_is_read_in_linear_time():
         started = time.perf_counter()
         hook.consultation({'type': 'tool_use', 'name': 'Bash', 'input': {'command': command}})
         assert time.perf_counter() - started < 0.5, command[:12]
+
+
+def test_a_message_typed_into_another_pane_that_names_a_consultee_is_not_a_consultation():
+    """herdr agent prompt sends its quoted text to another pane; the program run is herdr.
+
+    The orchestrating session names the consultee in its instructions, and each such
+    message kept the gate shut as an unverified consultation that nobody had run.
+    """
+    for command in ('herdr agent prompt 3 "codex の指摘を検証して返して"',
+                    "herdr agent prompt main 'gemini には回さないで'"):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries) is None, command
