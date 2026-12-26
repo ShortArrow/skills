@@ -240,6 +240,11 @@ def consultation(block):
 HERDR_PROMPT = re.compile(r'\s*(?:\S*[/\\])?herdr(?:\.exe)?\s+agent\s+prompt\s', re.IGNORECASE)
 
 
+# PowerShell closes a string at a curly quote and ends a statement at a lone CR;
+# segments() knows neither, so where they appear the message's end is not known.
+POWERSHELL_ONLY_BREAK = re.compile('[\u2018\u2019\u201a\u201b\u201c\u201d\u201e]|\r(?!\n)')
+
+
 def is_pane_message(part):
     """Whether a command segment types a message into another herdr pane.
 
@@ -254,7 +259,8 @@ def is_pane_message(part):
     closes the string at the backslash and runs the call. Such a segment is read
     as any other command, which costs a flag on a message that held a backslash.
     """
-    return bool(HERDR_PROMPT.match(part)) and not AMBIGUOUS_ESCAPE.search(part)
+    return (bool(HERDR_PROMPT.match(part)) and not AMBIGUOUS_ESCAPE.search(part)
+            and not POWERSHELL_ONLY_BREAK.search(part))
 
 
 def without_heredoc_bodies(command):
