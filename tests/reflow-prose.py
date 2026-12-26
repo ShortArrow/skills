@@ -242,12 +242,12 @@ def reflow(lines):
         s = l.strip()
         if fence is not None:
             out.append(l)
-            if s.startswith(fence):
+            if s.startswith(fence) and not s.strip(fence[0]):
                 fence = None
             i += 1
             continue
         if s.startswith(('```', '~~~')):
-            fence = s[:3]
+            fence = s[:len(s) - len(s.lstrip(s[0]))]
             out.append(l)
             i += 1
             continue

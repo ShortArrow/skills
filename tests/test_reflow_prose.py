@@ -69,3 +69,13 @@ def test_english_breaks_only_when_wide():
 def test_reflow_rejoins_a_japanese_clause_split_below_the_limit():
     lines = ['読点までの前半で一行にして、', '句点までの後半で一行にする。', '二文目。']
     assert reflow(lines) == ['読点までの前半で一行にして、句点までの後半で一行にする。', '二文目。']
+
+
+def test_a_shorter_fence_inside_a_longer_one_does_not_end_it():
+    lines = ['````', '- item', '', '  ```', '  $ run', '  1 failed', '  ```', '', 'still inside', 'the block', '````']
+    assert reflow(lines) == lines
+
+
+def test_a_fence_of_the_other_character_does_not_end_the_block():
+    lines = ['~~~', '```', 'one', 'two', '```', '~~~']
+    assert reflow(lines) == lines
