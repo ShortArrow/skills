@@ -314,9 +314,11 @@ def runs_path(rule, command, powershell, prefixes):
     or '' when there is none."""
     path, sent_path, variables, moved_in = rule['_runs_path'], rule['_sent_path'], {}, ''
     sender_on_line, substitution_reads = False, ''
+    # PowerShell variable names ignore case; Bash's do not.
+    key_of = str.lower if powershell else str
 
     def expanded(word):
-        return VARIABLE.sub(lambda m: variables.get(m.group(1).lower(), m.group(0)), word)
+        return VARIABLE.sub(lambda m: variables.get(key_of(m.group(1)), m.group(0)), word)
 
     def here(word):
         return bool(moved_in) and not re.match(r'^([\\/~$]|[A-Za-z]:)', word)
@@ -333,13 +335,13 @@ def runs_path(rule, command, powershell, prefixes):
         for word in words:
             if ASSIGNMENT.match(word):
                 key, value = word.split('=', 1)
-                variables[key.lower()] = expanded(value)
+                variables[key_of(key)] = expanded(value)
         stored_only = len(words) == 3 and words[0].startswith('$') and words[1] == '='
         if len(words) > 2 and words[0].startswith('$') and words[1] == '=':
-            variables[words[0][1:].lower()] = expanded(words[2])
+            variables[key_of(words[0][1:])] = expanded(words[2])
         joined = POWERSHELL_ASSIGNMENT.match(words[0]) if powershell and len(words) == 1 else None
         if joined:
-            variables[joined.group(1).lower()] = expanded(words[0][joined.end():])
+            variables[key_of(joined.group(1))] = expanded(words[0][joined.end():])
             continue
         words = [expanded(w) for w in words]
         name, _, arguments = name_and_arguments(words, prefixes)
