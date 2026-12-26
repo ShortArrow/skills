@@ -37,7 +37,9 @@ documentation ranges of RFC 5737. Four numbers joined to a letter, a dot or a
 A refusal prints where each hit is and an 8-character id, never the name: the
 message lands in terminals, agent transcripts and CI logs, and printing the name
 there would be the leak it exists to stop. `--explain` maps an id back to its name
-for the person at the keyboard. A value that is not a leak goes in the clone's
+for the person at the keyboard, and the names are also written to the controlling
+terminal (/dev/tty, or CON on Windows), which no log keeps; where none opens, as
+under an agent or CI, nothing more is written. A value that is not a leak goes in the clone's
 untracked `info/repo-names-allowed` (one per line), which is never pushed, because
 an allow list of private names published would be the same leak.
 
@@ -490,6 +492,25 @@ def shown_path(path, cwd):
         return path
 
 
+TERMINAL = 'CON' if os.name == 'nt' else '/dev/tty'
+
+
+def tell_terminal(found, names, path=TERMINAL):
+    """Write each refused id with its name to the controlling terminal; False when none opens.
+
+    The terminal is read by the person at the keyboard and kept by no log, transcript or
+    CI job, which only see stderr; under those there is no terminal and nothing is written.
+    """
+    ids = sorted({f['id'] for f in found})
+    lines = [f'pre-push: {an_id} is {name}' for an_id in ids for name in explain(an_id, names)]
+    try:
+        with open(path, 'w', encoding='utf-8') as terminal:
+            terminal.write(''.join(line + '\n' for line in lines))
+    except OSError:
+        return False
+    return True
+
+
 def explain(an_id, names):
     return sorted(n for n in names if ident(n) == an_id)
 
@@ -534,6 +555,7 @@ def main(argv):
         return 1
     if found:
         print(report(found, allowed_path, shown_path(os.path.abspath(__file__), repo)), file=sys.stderr)
+        tell_terminal(found, names)
         return 1
     return 0
 
