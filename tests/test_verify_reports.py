@@ -658,3 +658,18 @@ def test_a_pane_message_with_typographic_quotes_or_a_lone_carriage_return_is_sti
                     'herdr agent prompt 3 "x"\rcodex exec q'):
         entries = [prompt('relay'), *consulted('b1', command)]
         assert publish('git push', entries), command
+
+
+def test_only_a_plain_pane_message_is_passed_over():
+    """Each new way of ending a string early was a way past the gate: a block comment,
+    Bash 5.3's ${ cmd; }, anything the quote walk does not know. Only the plain form,
+    a target and one quoted message, is passed over; anything else is read as before."""
+    for command in ('herdr agent prompt 3 <# " #> ; codex exec q ; echo \'"\'',
+                    'herdr agent prompt 3 x <# " #> ; codex exec q ; echo \'"\'',
+                    'herdr agent prompt 3 "${ codex exec q; }"'):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries), command
+    for command in ('herdr agent prompt 3 "codex の指摘を検証して"',
+                    "herdr agent prompt w1:p2 'gemini には回さないで' --wait --until done"):
+        entries = [prompt('relay'), *consulted('b1', command)]
+        assert publish('git push', entries) is None, command
