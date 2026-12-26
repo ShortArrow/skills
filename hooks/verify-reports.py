@@ -241,12 +241,13 @@ def consultation(block):
 # wait options, and nothing else. Inside the message nothing may end it early or
 # run a command in either shell: no $, backtick, backslash or other quote, no
 # curly quote, which PowerShell closes a string at, and no lone CR, which ends a
-# PowerShell statement. Each of those was once a way past the gate, and listing
+# PowerShell statement; only a path before herdr and spaces or tabs between
+# words, since PowerShell runs a script block in a path and ends at a CR. Each of those was once a way past the gate, and listing
 # them left the next one open, so whatever is not this form is read as a command.
 PANE_MESSAGE = re.compile(
-    r'\s*(?:[^\s"\'`$;&|<>]*[/\\])?herdr(?:\.exe)?\s+agent\s+prompt\s+[\w:.@-]+\s+'
+    r'[ \t]*(?:[\w:.~-]*[/\\])*herdr(?:\.exe)?[ \t]+agent[ \t]+prompt[ \t]+[\w:.@-]+[ \t]+'
     r'(?:"[^"$`\\\r\u2018-\u201e]*"|\'[^\'\r\u2018-\u201e]*\')'
-    r'(?:\s+--wait|\s+--until\s+\w+)*\s*', re.IGNORECASE)
+    r'(?:[ \t]+--wait|[ \t]+--until[ \t]+\w+)*[ \t]*', re.IGNORECASE)
 
 
 def is_pane_message(part):
