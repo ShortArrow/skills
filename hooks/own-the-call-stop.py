@@ -38,10 +38,10 @@ REASON = (
     'if the step is inside what the request asked for, do it and report; '
     'otherwise rewrite the closing as a proposal: what will be done, the evidence that decided it '
     '(for a test, whether all of it passed and what the test checks, not a count of runs or passes), '
-    'which harm it could do and what was done so the harm can be ignored, how it is undone or that it cannot be, a line naming why the user must answer (something that goes out: '
-    'text, a push, a pull request, a release or a publishing setting; an action that cannot be undone, a UX and security trade-off, '
-    'a fact only the user holds, a matter the user put on hold), and one go-ahead naming the fact that '
-    'would change the plan; with none of those grounds, decide and report instead of asking. '
+    'which harm it could do and what was done so the harm can be ignored, how it is undone or that it cannot be, '
+    'a line "Why I judge it:" (判断の理由：) holding a fact you checked and why that fact makes the action fine '
+    'or the decision the user\'s (a category, a rule or "to be safe" is not a reason), and one go-ahead naming the fact that '
+    'would change the plan; when your own evidence settles it, decide and report instead of asking. '
     'A question for a fact only the user holds stays, in the form grill-me gives it.'
 )
 
